@@ -1,0 +1,38 @@
+{
+  "1": [
+    { "day": 1, "title": "Islamic New Year", "type": "observance" },
+    { "day": 10, "title": "Day of Ashura", "type": "significant" }
+  ],
+  "2": [
+    { "day": 27, "title": "Migration to Medina starts", "type": "historical" }
+  ],
+  "3": [
+    { "day": 12, "title": "Mawlid al-Nabi", "type": "observance" }
+  ],
+  "4": [],
+  "5": [],
+  "6": [],
+  "7": [
+    { "day": 27, "title": "Isra' and Mi'raj", "type": "spiritual" }
+  ],
+  "8": [
+    { "day": 15, "title": "Laylat al-Bara'at", "type": "spiritual" }
+  ],
+  "9": [
+    { "day": 1, "title": "First Day of Fasting", "type": "observance" },
+    { "day": 17, "title": "Battle of Badr", "type": "historical" },
+    { "day": 21, "title": "Martyrdom of Imam Ali (AS)", "type": "historical" },
+    { "day": 27, "title": "Laylat al-Qadr (Observed)", "type": "spiritual" }
+  ],
+  "10": [
+    { "day": 1, "title": "Eid al-Fitr", "type": "celebration" }
+  ],
+  "11": [],
+  "12": [
+    { "day": 1, "title": "Hajj Season Starts", "type": "observance" },
+    { "day": 8, "title": "Day of Tarwiyah", "type": "hajj" },
+    { "day": 9, "title": "Day of Arafah", "type": "hajj" },
+    { "day": 10, "title": "Eid al-Adha", "type": "celebration" },
+    { "day": 18, "title": "Eid al-Ghadir", "type": "significant" }
+  ]
+}
