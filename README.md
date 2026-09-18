@@ -1,12 +1,12 @@
-# Hamdoo Backend
+# Hamdo Backend
 
-Hamdoo Backend is a TypeScript + Express API for serving Hijri calendar data. It fetches month-level Hijri dates from the AlAdhan API, enriches each day with local Islamic event metadata, and caches results in Redis with an in-memory fallback.
+Hamdo Backend is a TypeScript + Express API for serving Hijri calendar data. It fetches month-level Hijri dates from the AlAdhan API, enriches each day with local Islamic event metadata, and caches results in Redis with an in-memory fallback.
 
 ## Features
 
 - Express 5 API written in TypeScript
 - Hijri calendar endpoint with Gregorian date mapping
-- Local event enrichment from [`src/data/events.json`](/home/yamin/Jectspro/Hamdoo-backend/src/data/events.json)
+- Local event enrichment from [`src/data/events.json`](/home/yamin/Jectspro/Hamdo-backend/src/data/events.json)
 - Redis caching for repeated month/year requests
 - In-memory stale cache fallback when the upstream API is unavailable
 - Basic security and logging via `helmet`, `cors`, and `morgan`
@@ -57,7 +57,7 @@ REDIS_URL=redis://localhost:6379
 Notes:
 
 - `REDIS_URL` is optional. If omitted, the app uses `redis://localhost:6379`.
-- The current server code listens on port `5000` directly in [`src/server.ts`](/home/yamin/Jectspro/Hamdoo-backend/src/server.ts), even though `PORT` is read for logging.
+- The current server code listens on port `5000` directly in [`src/server.ts`](/home/yamin/Jectspro/Hamdo-backend/src/server.ts), even though `PORT` is read for logging.
 
 ## Running the Project
 
@@ -96,7 +96,7 @@ Example response:
 ```json
 {
   "status": "OK",
-  "message": "Hamdoo API is running"
+  "message": "Hamdo API is running"
 }
 ```
 
@@ -145,7 +145,7 @@ Response fields:
 
 ## Caching Behavior
 
-- Redis keys are stored as `hamdoo:cal:<month>:<year>`
+- Redis keys are stored as `hamdo:cal:<month>:<year>`
 - Current month data is cached for 24 hours
 - Past month data is cached for 30 days
 - Future month data is cached for 7 days
@@ -155,7 +155,7 @@ Response fields:
 ## Data Source
 
 - Upstream Hijri calendar data: AlAdhan Calendar API
-- Local event metadata: [`src/data/events.json`](/home/yamin/Jectspro/Hamdoo-backend/src/data/events.json)
+- Local event metadata: [`src/data/events.json`](/home/yamin/Jectspro/Hamdo-backend/src/data/events.json)
 
 ## Scripts
 
@@ -165,8 +165,8 @@ Response fields:
 
 ## Notes
 
-- The main public route is registered under [`src/app.ts`](/home/yamin/Jectspro/Hamdoo-backend/src/app.ts) at `/api/calendar`.
-- The current implementation only exposes one business endpoint: [`src/routes/hijri.routes.ts`](/home/yamin/Jectspro/Hamdoo-backend/src/routes/hijri.routes.ts).
+- The main public route is registered under [`src/app.ts`](/home/yamin/Jectspro/Hamdo-backend/src/app.ts) at `/api/calendar`.
+- The current implementation only exposes one business endpoint: [`src/routes/hijri.routes.ts`](/home/yamin/Jectspro/Hamdo-backend/src/routes/hijri.routes.ts).
 - Event enrichment is based on Hijri month/day matching, not Gregorian dates.
 
 ## License

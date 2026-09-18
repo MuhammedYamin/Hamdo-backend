@@ -1,0 +1,128 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ─────────────────────────────────────────────
+// USERS — people who log into the app
+// ─────────────────────────────────────────────
+model User {
+  id          String   @id @default(cuid())
+  email       String?  @unique
+  name        String?
+  avatarUrl   String?
+  provider    String
+  providerId  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  likes       Like[]
+  articles    Article[] @relation("ArticleCreatedBy")
+
+  @@map("users")
+}
+
+// ─────────────────────────────────────────────
+// AUTHORS — scholars, writers, reviewers
+// ─────────────────────────────────────────────
+model Author {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  bio         String?  @db.Text
+  avatarUrl   String?
+  isVerified  Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  articles    Article[]
+
+  @@map("authors")
+}
+
+// ─────────────────────────────────────────────
+// CATEGORIES — Seerah, Fiqh, Tareeq, etc.
+// ─────────────────────────────────────────────
+model Category {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  arabicName  String?
+  description String?  @db.Text
+  icon        String?
+  color       String?
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  articles    Article[]
+
+  @@map("categories")
+}
+
+// ─────────────────────────────────────────────
+// ARTICLES — the main content table
+// ─────────────────────────────────────────────
+model Article {
+  id              String    @id @default(cuid())
+  title           String    @db.Text
+  slug            String    @unique
+  subtitle        String?   @db.Text
+  excerpt         String?   @db.Text
+
+  categoryId      String
+  category        Category  @relation(fields: [categoryId], references: [id])
+
+  authorId        String
+  author          Author    @relation(fields: [authorId], references: [id])
+
+  createdById     String?
+  createdBy       User?     @relation("ArticleCreatedBy", fields: [createdById], references: [id])
+
+  coverImageUrl   String?   @db.Text
+  contentJson     Json
+
+  status          ArticleStatus @default(DRAFT)
+  isFeatured      Boolean   @default(false)
+  readingMinutes  Int       @default(0)
+
+  publishedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  likeCount       Int       @default(0)
+  commentCount    Int       @default(0)
+  viewCount       Int       @default(0)
+
+  likes           Like[]
+
+  @@index([status, publishedAt])
+  @@index([categoryId, status, publishedAt])
+  @@map("articles")
+}
+
+enum ArticleStatus {
+  DRAFT
+  REVIEW
+  PUBLISHED
+}
+
+// ─────────────────────────────────────────────
+// LIKES — user likes an article (once)
+// ─────────────────────────────────────────────
+model Like {
+  id         String   @id @default(cuid())
+  userId     String
+  articleId  String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article    Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, articleId])
+  @@index([articleId])
+  @@map("likes")
+}

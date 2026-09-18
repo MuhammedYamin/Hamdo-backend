@@ -55,7 +55,7 @@ export const getCalendarService = async ({
   lng: string;
 }) => {
   // Cache by Month/Year so thousands of users hit the SAME cache!
-  const cacheKey = `hamdoo:cal:${month}:${year}`;
+  const cacheKey = `hamdo:cal:${month}:${year}`;
 
   // 1. Try to get from Redis
   try {
