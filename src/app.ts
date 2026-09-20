@@ -49,7 +49,7 @@ app.use('/api/ilm', ilmRoutes);
 
 // Health check
 app.get('/health', (req, res) => {
-  res.status(200).json({ status: 'OK', message: 'Hamdo API is running' });
+  res.status(200).json({ status: 'OK', message: 'Hamdoo API is running' });
 });
 
 // Global error handler
