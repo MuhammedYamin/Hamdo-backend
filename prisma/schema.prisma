@@ -15,15 +15,73 @@ model User {
   email       String?  @unique
   name        String?
   avatarUrl   String?
-  provider    String
-  providerId  String?
+
+  // Auth method
+  provider    String   // "google" | "apple" | "email"
+  providerId  String?  // OAuth provider's user ID
+
+  // Email/password auth (null for OAuth-only users)
+  passwordHash  String?
+  emailVerified Boolean @default(false)
+
+  // Email verification token
+  emailVerificationToken   String?   @unique
+  emailVerificationExpires DateTime?
+
+  // Password reset token
+  passwordResetToken   String?   @unique
+  passwordResetExpires DateTime?
+
+  // Google OAuth
+  googleId    String?  @unique
+
+  // Security
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+
+  // Role system
+  role          UserRole      @default(USER)
+  scholarStatus ScholarStatus @default(NONE)
+
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   likes       Like[]
   articles    Article[] @relation("ArticleCreatedBy")
+  sessions    Session[]
 
+  @@index([email])
+  @@index([googleId])
   @@map("users")
+}
+
+enum UserRole {
+  USER
+  SCHOLAR
+}
+
+enum ScholarStatus {
+  NONE
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// Refresh token store — one row per active session
+model Session {
+  id            String   @id @default(cuid())
+  userId        String
+  refreshToken  String   @unique  // hashed
+  userAgent     String?
+  ipAddress     String?
+  expiresAt     DateTime
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
 }
 
 // ─────────────────────────────────────────────
