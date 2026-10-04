@@ -26,7 +26,48 @@ export const getCategoriesService = async () => {
   return categories;
 };
 
+
+// Author byline shape
+
+interface AuthorRow {
+  id: string;
+  name: string | null;
+  avatarUrl: string | null;
+  bio?: string | null;
+  role: string;
+  scholarStatus: string;
+}
+
+const toAuthorByline = (
+  u: AuthorRow
+): {
+  id: string;
+  name: string | null;
+  avatarUrl: string | null;
+  bio?: string | null;
+  isVerified: boolean;
+} => {
+  const isVerified = u.role === 'SCHOLAR' && u.scholarStatus === 'APPROVED';
+  const base: {
+    id: string;
+    name: string | null;
+    avatarUrl: string | null;
+    bio?: string | null;
+    isVerified: boolean;
+  } = {
+    id: u.id,
+    name: u.name,
+    avatarUrl: u.avatarUrl,
+    isVerified,
+  };
+  if (u.bio !== undefined) base.bio = u.bio;
+  return base;
+};
+
+// ─────────────────────────────────────────────
 // ARTICLES — LIST (paginated, category filter)
+// ─────────────────────────────────────────────
+
 export const getArticlesService = async ({
   page,
   limit,
@@ -41,7 +82,7 @@ export const getArticlesService = async ({
     ...(categorySlug ? { category: { slug: categorySlug } } : {}),
   };
 
-  const [articles, total] = await Promise.all([
+  const [articlesRaw, total] = await Promise.all([
     prisma.article.findMany({
       where,
       select: {
@@ -71,9 +112,9 @@ export const getArticlesService = async ({
           select: {
             id: true,
             name: true,
-            slug: true,
             avatarUrl: true,
-            isVerified: true,
+            role: true,
+            scholarStatus: true,
           },
         },
       },
@@ -83,6 +124,11 @@ export const getArticlesService = async ({
     }),
     prisma.article.count({ where }),
   ]);
+
+  const articles = articlesRaw.map((a) => ({
+    ...a,
+    author: toAuthorByline(a.author as AuthorRow),
+  }));
 
   return {
     articles,
@@ -96,9 +142,12 @@ export const getArticlesService = async ({
   };
 };
 
+// ─────────────────────────────────────────────
 // ARTICLE — SINGLE (by slug, with full content)
+// ─────────────────────────────────────────────
+
 export const getArticleBySlugService = async (slug: string) => {
-  const article = await prisma.article.findFirst({
+  const articleRaw = await prisma.article.findFirst({
     where: {
       slug,
       status: 'PUBLISHED',
@@ -118,26 +167,29 @@ export const getArticleBySlugService = async (slug: string) => {
         select: {
           id: true,
           name: true,
-          slug: true,
           bio: true,
           avatarUrl: true,
-          isVerified: true,
+          role: true,
+          scholarStatus: true,
         },
       },
     },
   });
 
-  if (!article) {
+  if (!articleRaw) {
     throw new Error('ARTICLE_NOT_FOUND');
   }
 
   // Fire-and-forget view count increment
   void prisma.article
     .update({
-      where: { id: article.id },
+      where: { id: articleRaw.id },
       data: { viewCount: { increment: 1 } },
     })
     .catch((err) => console.error('View count increment failed:', err));
 
-  return article;
+  return {
+    ...articleRaw,
+    author: toAuthorByline(articleRaw.author as AuthorRow),
+  };
 };

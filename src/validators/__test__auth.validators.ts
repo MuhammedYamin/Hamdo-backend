@@ -401,17 +401,47 @@ expectFail('ISO dob rejected (wire is DD-MM-YYYY)', updateProfileSchema, { dob: 
 expectFail('malformed phone rejected', updateProfileSchema, { phone: 'abc' }, 'phone');
 expectFail('too-short phone rejected', updateProfileSchema, { phone: '+91' }, 'phone');
 
-const phoneResult = expectPass('phone empty → undefined (clear)', updateProfileSchema, { phone: '' });
-expectEq('phone empty string transformed to undefined', phoneResult?.phone, undefined);
+const phoneResult = expectPass('phone empty string → null (clear)', updateProfileSchema, { phone: '' });
+expectEq('phone empty transformed to null', phoneResult?.phone, null);
 
-const phoneNullResult = expectPass('phone null → undefined (clear)', updateProfileSchema, { phone: null });
-expectEq('phone null transformed to undefined', phoneNullResult?.phone, undefined);
+const phoneNullResult = expectPass('phone null stays null (clear)', updateProfileSchema, { phone: null });
+expectEq('phone null preserved as null', phoneNullResult?.phone, null);
+
+const phoneAbsent = expectPass('phone absent → key omitted', updateProfileSchema, {});
+expectEq('absent phone not in output', 'phone' in (phoneAbsent ?? {}), false);
 
 const phoneTrimResult = expectPass('phone trimmed + normalized', updateProfileSchema, { phone: '  +91 98765 43210  ' });
 expectEq('trim + strip → +919876543210', phoneTrimResult?.phone, '+919876543210');
 
 const updateDob = expectPass('update dob transforms to ISO', updateProfileSchema, { dob: '15-06-2000' });
 expectEq('15-06-2000 → 2000-06-15', updateDob?.dob, '2000-06-15');
+
+// ─────────────────────────────────────────────
+console.log('\n── 16b. updateProfileSchema — bio ──');
+
+expectPass('bio-only update accepted', updateProfileSchema, { bio: 'Studying Fiqh' });
+expectPass('bio null clears', updateProfileSchema, { bio: null });
+expectPass('bio empty string clears', updateProfileSchema, { bio: '' });
+expectPass('bio exactly 200 chars accepted', updateProfileSchema, { bio: 'a'.repeat(200) });
+expectFail('bio 201 chars rejected', updateProfileSchema, { bio: 'a'.repeat(201) }, 'bio');
+expectFail('bio with < rejected', updateProfileSchema, { bio: 'hi <b>there</b>' }, 'bio');
+expectFail('bio with > rejected', updateProfileSchema, { bio: 'a > b' }, 'bio');
+expectFail('bio with null byte rejected', updateProfileSchema, { bio: 'a\u0000b' }, 'bio');
+expectPass('bio with newline accepted', updateProfileSchema, { bio: 'Line 1\nLine 2' });
+expectPass('bio with Arabic accepted', updateProfileSchema, { bio: 'طالب علم' });
+expectPass('bio with emoji accepted', updateProfileSchema, { bio: 'Learning 📚' });
+
+const bioNullResult = expectPass('bio null stays null', updateProfileSchema, { bio: null });
+expectEq('bio null preserved', bioNullResult?.bio, null);
+
+const bioEmptyResult = expectPass('bio empty string → null', updateProfileSchema, { bio: '' });
+expectEq('bio empty transformed to null', bioEmptyResult?.bio, null);
+
+const bioAbsent = expectPass('bio absent → key omitted', updateProfileSchema, {});
+expectEq('absent bio not in output', 'bio' in (bioAbsent ?? {}), false);
+
+const bioTrimResult = expectPass('bio is trimmed', updateProfileSchema, { bio: '  hello  ' });
+expectEq('bio trim result', bioTrimResult?.bio, 'hello');
 
 // ─────────────────────────────────────────────
 console.log('\n── 17. Cross-schema consistency ──');

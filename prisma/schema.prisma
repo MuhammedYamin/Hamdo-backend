@@ -17,23 +17,32 @@ model User {
   avatarUrl   String?
 
   // Auth method
-  provider    String   // "google" | "apple" | "email"
-  providerId  String?  // OAuth provider's user ID
+  provider    String
+  providerId  String?
 
-  // Email/password auth (null for OAuth-only users)
+  // Email/password auth
   passwordHash  String?
   emailVerified Boolean @default(false)
 
-  // Email verification token
-  emailVerificationToken   String?   @unique
+  // Profile
+  gender      String?
+  dob         String?
+  phone       String?
+  bio         String?   @db.VarChar(200)
+  isPremium   Boolean   @default(false)
+  khatams     Khatam[]
+
+  // Email verification OTP
+  emailVerificationToken   String?
   emailVerificationExpires DateTime?
 
-  // Password reset token
+  // Password reset
   passwordResetToken   String?   @unique
   passwordResetExpires DateTime?
 
-  // Google OAuth
+  // OAuth
   googleId    String?  @unique
+  appleId     String?  @unique
 
   // Security
   failedLoginAttempts Int       @default(0)
@@ -47,12 +56,16 @@ model User {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  likes       Like[]
-  articles    Article[] @relation("ArticleCreatedBy")
-  sessions    Session[]
+  likes            Like[]
+  sessions         Session[]
+  authoredArticles Article[] @relation("ArticleAuthor")
+  following        Follow[] @relation("UserFollowing")
+  followers        Follow[] @relation("UserFollowers")
 
   @@index([email])
   @@index([googleId])
+  @@index([appleId])
+  @@index([role, scholarStatus])
   @@map("users")
 }
 
@@ -76,30 +89,15 @@ model Session {
   userAgent     String?
   ipAddress     String?
   expiresAt     DateTime
+  revokedAt     DateTime?
+  rotatedAt     DateTime?
   createdAt     DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([expiresAt])
   @@map("sessions")
-}
-
-// ─────────────────────────────────────────────
-// AUTHORS — scholars, writers, reviewers
-// ─────────────────────────────────────────────
-model Author {
-  id          String   @id @default(cuid())
-  name        String
-  slug        String   @unique
-  bio         String?  @db.Text
-  avatarUrl   String?
-  isVerified  Boolean  @default(false)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  articles    Article[]
-
-  @@map("authors")
 }
 
 // ─────────────────────────────────────────────
@@ -136,10 +134,7 @@ model Article {
   category        Category  @relation(fields: [categoryId], references: [id])
 
   authorId        String
-  author          Author    @relation(fields: [authorId], references: [id])
-
-  createdById     String?
-  createdBy       User?     @relation("ArticleCreatedBy", fields: [createdById], references: [id])
+  author          User      @relation("ArticleAuthor", fields: [authorId], references: [id])
 
   coverImageUrl   String?   @db.Text
   contentJson     Json
@@ -160,6 +155,7 @@ model Article {
 
   @@index([status, publishedAt])
   @@index([categoryId, status, publishedAt])
+  @@index([authorId, status, publishedAt])
   @@map("articles")
 }
 
@@ -183,4 +179,43 @@ model Like {
   @@unique([userId, articleId])
   @@index([articleId])
   @@map("likes")
+}
+
+// Quran Khatam model
+model Khatam {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  targetJuz       Int       @default(30)
+  targetDays      Int       @default(30)
+  startedAt       DateTime  @default(now())
+  completedAt     DateTime?
+
+  completedJuz    Int       @default(0)
+  currentJuz      Int       @default(1)
+  lastPage        Int?
+
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([userId, completedAt])
+  @@map("khatams")
+}
+
+// Follow scholar model
+model Follow {
+  id          String   @id @default(cuid())
+  followerId  String
+  followingId String
+
+  follower    User     @relation("UserFollowing", fields: [followerId], references: [id], onDelete: Cascade)
+  following   User     @relation("UserFollowers", fields: [followingId], references: [id], onDelete: Cascade)
+
+  createdAt   DateTime @default(now())
+
+  @@unique([followerId, followingId])
+  @@index([followingId])
+  @@map("follows")
 }

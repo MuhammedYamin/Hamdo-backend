@@ -54,33 +54,6 @@ const genderField = z.enum(['male', 'female', 'other'], {
 // ─────────────────────────────────────────────
 // Date of birth
 //
-// Client format: DD-MM-YYYY (Indian convention)
-// Stored format:  YYYY-MM-DD (ISO 8601, sortable, timezone-free)
-//
-// Why the split:
-//   - DD-MM-YYYY is what Indian users expect to type and read.
-//   - ISO YYYY-MM-DD sorts lexicographically identically to
-//     chronologically, so future queries like "born between 1995 and
-//     2000" work without date functions. DD-MM-YYYY sorts WRONG
-//     ("31-12-1999" comes before "01-01-2000" alphabetically).
-//   - The transform is a pure function: same input always produces the
-//     same output. The controller receives ISO and stores it as-is.
-//   - The response serializer (later file) converts ISO → DD-MM-YYYY
-//     for the client, so users only ever see one format.
-//
-// Validation stages:
-//   1. Regex: exact DD-MM-YYYY structure (rejects "1995-01-15" and
-//      "1-1-1995" — one-digit day/month is not accepted).
-//   2. Transform:
-//      a. Parse day/month/year.
-//      b. Construct UTC Date. Using UTC (not local) is essential —
-//         the server's timezone must never influence validity.
-//      c. Round-trip check: getUTCFullYear/Month/Date must match the
-//         input. This is how we catch Feb 30, Apr 31, etc. — JS Date
-//         silently rolls them over instead of failing.
-//      d. Age range: 13 minimum (COPPA floor), 120 maximum (sanity).
-//      e. Return padded ISO string.
-// ─────────────────────────────────────────────
 
 const dobField = z
   .string('Date of birth must be a string')
@@ -141,45 +114,18 @@ const dobField = z
 // ─────────────────────────────────────────────
 // Phone — international, E.164 normalized
 //
-// Wire format: any reasonable user input. Spaces, hyphens, parens, dots
-// all allowed for readability: "+971 50 123 4567", "(555) 123-4567".
+// Wire accepts spaces, hyphens, parens, dots for readability.
+// Stored form is digits-only with optional leading '+'. Never guesses
+// the country code. 8-15 digits after the optional '+'.
 //
-// Stored format: E.164 when a country code is present ("+971501234567"),
-// digits-only when it isn't ("5551234567"). We never guess the country
-// code — that's worse than leaving it absent.
-//
-// Why E.164 at storage:
-//   - Single canonical form. Reading code never has to strip formatting.
-//   - What Twilio, Stripe, and every SMS provider accept natively.
-//   - Comparable — "+91 98765 43210" and "+919876543210" are the same
-//     person; we want them to be the same row.
-//
-// Why no libphonenumber:
-//   Phone is a contact field today, not an auth factor. Full library
-//   validation (country-specific digit counts, mobile prefix rules)
-//   rejects valid inputs from countries we haven't tested against.
-//   Structural validation catches typos and garbage; the user fixes
-//   anything else via PATCH /api/auth/me. When phone becomes an auth
-//   factor (SMS OTP), we add libphonenumber-js.
-//
-// Range rationale:
-//   - 8 digits: shortest real E.164 numbers (Singapore, some small states)
-//   - 15 digits: E.164 maximum, and no country issues longer
-//   - 25-char input cap: "+971 (0) 50 123 4567" is 21 chars; buffer to 25
+// Three-way semantics for PATCH /me:
+//   undefined = no change, null = clear, '' = clear, string = update.
 // ─────────────────────────────────────────────
 
 const PHONE_MAX_INPUT_LEN = 25;
 const PHONE_FORMATTING_CHARS = /[\s\-().]/g;
 const PHONE_NORMALIZED_PATTERN = /^\+?\d{8,15}$/;
 
-/**
- * Shared normalizer. Strips formatting, validates structure, returns
- * canonical form. Used by both the required and optional variants so
- * there is exactly one place where phone rules live.
- *
- * Returns null on failure — callers decide how to surface that as a
- * Zod issue (required vs. optional context differ).
- */
 const normalizePhone = (raw: string): string | null => {
   if (raw.length > PHONE_MAX_INPUT_LEN) return null;
   const stripped = raw.replace(PHONE_FORMATTING_CHARS, '');
@@ -188,7 +134,7 @@ const normalizePhone = (raw: string): string | null => {
 };
 
 const PHONE_FORMAT_HELP =
-  'Phone must be a valid international number (8–15 digits, optional leading +)';
+  'Phone must be a valid international number (8-15 digits, optional leading +)';
 
 const phoneFieldRequired = z
   .string('Phone must be a string')
@@ -207,9 +153,10 @@ const phoneFieldOptional = z
   .union([z.string(), z.null()])
   .optional()
   .transform((v, ctx) => {
-    if (v === null || v === undefined) return undefined;
+    if (v === undefined) return undefined;
+    if (v === null) return null;
     const t = v.trim();
-    if (t === '') return undefined;
+    if (t === '') return null;
     const normalized = normalizePhone(t);
     if (normalized === null) {
       ctx.addIssue({ code: 'custom', message: PHONE_FORMAT_HELP });
@@ -217,7 +164,42 @@ const phoneFieldOptional = z
     }
     return normalized;
   });
+
 // ─────────────────────────────────────────────
+// Bio — plain text, 200 char cap
+//
+// Same three-way semantics as phone. Rejects angle brackets so bio can
+// never smuggle HTML into a future template. Control chars (except tab
+// and newline) also rejected.
+// ─────────────────────────────────────────────
+
+const BIO_MAX_LEN = 200;
+
+const bioFieldOptional = z
+  .union([z.string(), z.null()])
+  .optional()
+  .transform((v) => {
+    if (v === undefined) return undefined;
+    if (v === null) return null;
+    const t = v.trim();
+    return t === '' ? null : t;
+  })
+  .refine(
+    (v) => v === undefined || v === null || v.length <= BIO_MAX_LEN,
+    `Bio must be ${BIO_MAX_LEN} characters or fewer`
+  )
+  .refine(
+    (v) => v === undefined || v === null || !/[<>]/.test(v),
+    'Bio cannot contain HTML characters'
+  )
+  .refine(
+    (v) =>
+      v === undefined ||
+      v === null ||
+      !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(v),
+    'Bio contains invalid control characters'
+  );
+
 // Turnstile token
 // ─────────────────────────────────────────────
 
@@ -323,8 +305,34 @@ export const resetPasswordSchema = z.object({
 // POST /api/auth/google
 // ─────────────────────────────────────────────
 
+// ─────────────────────────────────────────────
+// POST /api/auth/google
+//
+// ─────────────────────────────────────────────
+
 export const googleAuthSchema = z.object({
   idToken: googleIdTokenField,
+});
+
+// ─────────────────────────────────────────────
+// POST /api/auth/apple
+//
+// ─────────────────────────────────────────────
+
+const appleFullNameField = z
+  .object({
+    givenName: z.string().max(100).nullable().optional(),
+    familyName: z.string().max(100).nullable().optional(),
+  })
+  .nullable()
+  .optional();
+
+export const appleAuthSchema = z.object({
+  identityToken: z
+    .string('Apple identity token must be a string')
+    .min(1, 'Apple identity token is required')
+    .max(8192, 'Apple identity token is too long'),
+  fullName: appleFullNameField,
 });
 
 // ─────────────────────────────────────────────
@@ -338,6 +346,26 @@ export const updateProfileSchema = z.object({
   gender: genderField.optional(),
   dob: dobField.optional(),
   phone: phoneFieldOptional,
+  bio: bioFieldOptional,
+});
+
+// ─────────────────────────────────────────────
+// POST /api/auth/refresh
+// POST /api/auth/logout
+// Both take the raw refresh token in the body (mobile storage).
+// ─────────────────────────────────────────────
+
+const refreshTokenField = z
+  .string('Refresh token must be a string')
+  .min(1, 'Refresh token is required')
+  .max(4096, 'Refresh token is too long');
+
+export const refreshSchema = z.object({
+  refreshToken: refreshTokenField,
+});
+
+export const logoutSchema = z.object({
+  refreshToken: refreshTokenField,
 });
 
 // ═══════════════════════════════════════════════════════════════
@@ -351,4 +379,7 @@ export type ResendVerificationInput = z.infer<typeof resendVerificationSchema>;
 export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type GoogleAuthInput = z.infer<typeof googleAuthSchema>;
+export type AppleAuthInput = z.infer<typeof appleAuthSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
+export type RefreshInput = z.infer<typeof refreshSchema>;
+export type LogoutInput = z.infer<typeof logoutSchema>;

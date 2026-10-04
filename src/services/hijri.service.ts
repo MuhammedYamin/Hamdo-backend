@@ -5,8 +5,11 @@ import https from 'https';
 import redisClient from '../config/redis.js';
 import eventsData from '../data/events.json' with { type: 'json' };
 
-// Standardize standard types inline or in types file
-interface HijriDay {
+// ─────────────────────────────────────────────
+// Types
+// ─────────────────────────────────────────────
+
+interface AlAdhanDay {
   hijri: {
     day: string;
     month: { en: string; number: number };
@@ -14,7 +17,7 @@ interface HijriDay {
   };
   gregorian: {
     day: string;
-    date: string; // "26-03-2026"
+    date: string;
     weekday: { en: string };
   };
 }
@@ -25,134 +28,137 @@ interface EventEntry {
   type: string;
 }
 
-type HijriMonth =
-  | "Muharram" | "Safar" | "Rabi' al-awwal" | "Rabi' al-thani"
-  | "Jumada al-ula" | "Jumada al-akhira" | "Rajab" | "Sha'ban"
-  | "Ramadan" | "Shawwal" | "Dhu al-Qi'dah" | "Dhu al-Hijjah";
+export interface HijriDay {
+  h: number;
+  m: string;
+  hy: string;
+  g: number;
+  weekday: string;
+  date: string;
+  events: EventEntry[];
+}
 
-const myCache = new NodeCache({ stdTTL: 86400 }); // 24 Hours Cache
+// ─────────────────────────────────────────────
+// Setup
+// ─────────────────────────────────────────────
+
+const myCache = new NodeCache({ stdTTL: 86400 });
 
 const httpsAgent = new https.Agent({
   keepAlive: true,
-  family: 4 // Force IPv4
+  family: 4,
 });
 
 axiosRetry(axios, {
   retries: 3,
   retryDelay: (retryCount) => retryCount * 1000,
-  retryCondition: (error) => axiosRetry.isNetworkError(error) || axiosRetry.isRetryableError(error)
+  retryCondition: (error) =>
+    axiosRetry.isNetworkError(error) || axiosRetry.isRetryableError(error),
 });
 
-export const getCalendarService = async ({
-  month,
-  year,
-  lat,
-  lng
-}: {
+// ─────────────────────────────────────────────
+// Service
+// ─────────────────────────────────────────────
+
+export const getCalendarService = async (input: {
   month: string;
   year: string;
   lat: string;
   lng: string;
-}) => {
-  // Cache by Month/Year so thousands of users hit the SAME cache!
-  const cacheKey = `hamdoo:cal:${month}:${year}`;
+}): Promise<HijriDay[]> => {
+  const { month, year, lat, lng } = input;
 
-  // 1. Try to get from Redis
+  // Cache key includes rounded lat/lng. Umm al-Qura is a calculated
+  // calendar (same dates worldwide), but including coordinates is
+  // defensive: if the method ever changes, the cache can't silently
+  // serve one location's data to another. 2 decimal places ≈ 1km,
+  // plenty of sharing between users in the same city.
+  const latKey = lat.slice(0, 5);
+  const lngKey = lng.slice(0, 5);
+  const cacheKey = `hamdoo:cal:${month}:${year}:${latKey}:${lngKey}`;
+
+  // 1. Redis
   try {
     const cachedData = await redisClient.get(cacheKey);
     if (cachedData) {
-      console.log("[Redis HIT]:", cacheKey);
-      return JSON.parse(cachedData);
+      return JSON.parse(cachedData) as HijriDay[];
     }
-  }
-  catch (redisErr) {
-    console.warn("⚠️ Redis unavailable, falling back to API:", redisErr);
+  } catch (redisErr) {
+    console.warn('[hijri] Redis GET failed, falling through to API:', redisErr);
   }
 
-  // fetching from aladhan api
-
+  // 2. AlAdhan
   try {
-    console.log("Fetching from AlAdhan API...");
     const response = await axios.get(
       `https://api.aladhan.com/v1/gToHCalendar/${month}/${year}`,
       {
-        params: {
-          latitude: lat,
-          longitude: lng,
-          method: 4 // Umm al-Qura
-        },
+        params: { latitude: lat, longitude: lng, method: 4 },
         timeout: 15000,
-        httpsAgent
+        httpsAgent,
       }
     );
 
-    // FIX 2: Ensure mapping returns exactly what the frontend expects
-    const enrichedData = response.data.data.map((day: HijriDay) => {
+    const rawDays = response.data?.data;
+    if (!Array.isArray(rawDays)) {
+      throw new Error('UPSTREAM_INVALID_SHAPE');
+    }
+
+    const events = eventsData as Record<string, EventEntry[] | undefined>;
+
+    const enrichedData: HijriDay[] = rawDays.map((day: AlAdhanDay) => {
       const [dd, mm, yyyy] = day.gregorian.date.split('-');
-      const isoDate = `${yyyy}-${mm}-${dd}`;
-      const typedEventsData = eventsData as Record<string, EventEntry[] | undefined>;
-
       const monthKey = String(day.hijri.month.number);
-      const hijriDayNum = parseInt(day.hijri.day);
-      console.log(`Searching for month: "${monthKey}"`); // Check for spaces or weird quotes
-
-      // Look up events for this specific Hijri Day
-      // We use .filter to allow multiple events on the same day
-      const dayEvents = typedEventsData[monthKey]?.filter((e: EventEntry) => Number(e.day) === hijriDayNum) || [];
+      const hijriDayNum = parseInt(day.hijri.day, 10);
+      const dayEvents =
+        events[monthKey]?.filter((e) => Number(e.day) === hijriDayNum) ?? [];
 
       return {
         h: hijriDayNum,
         m: day.hijri.month.en,
         hy: day.hijri.year,
-        g: parseInt(day.gregorian.day),
+        g: parseInt(day.gregorian.day, 10),
         weekday: day.gregorian.weekday.en,
-        date: isoDate,
-        events: dayEvents // This is now part of the object stored in Redis!
+        date: `${yyyy}-${mm}-${dd}`,
+        events: dayEvents,
       };
     });
 
-    // --- 2. DYNAMIC TTL LOGIC ---
+    // 3. Dynamic TTL
     const now = new Date();
     const currentMonth = now.getMonth() + 1;
     const currentYear = now.getFullYear();
-    const tMonth = parseInt(month);
-    const tYear = parseInt(year);
+    const tMonth = parseInt(month, 10);
+    const tYear = parseInt(year, 10);
 
-    let ttlSeconds = 86400; // Default: 24h
-
+    let ttlSeconds = 86400;
     if (tYear < currentYear || (tYear === currentYear && tMonth < currentMonth)) {
-      // PAST: Set it and forget it (30 Days)
       ttlSeconds = 60 * 60 * 24 * 30;
     } else if (tYear > currentYear || (tYear === currentYear && tMonth > currentMonth)) {
-      // FUTURE: Check once a week (7 Days)
       ttlSeconds = 60 * 60 * 24 * 7;
     }
 
-    // 3. Store in Redis
+    // 4. Write to Redis + in-memory stale cache
     try {
       await redisClient.setEx(cacheKey, ttlSeconds, JSON.stringify(enrichedData));
       myCache.set(cacheKey, enrichedData);
     } catch (redisErr) {
-      console.error("Redis SET failed:", redisErr);
+      console.error('[hijri] Redis SET failed:', redisErr);
     }
+
     return enrichedData;
-
   } catch (error) {
-    if (axios.isAxiosError(error)) {
-      const axiosError = error as AxiosError;
-      console.error(`[Hijri Service] API Error: ${axiosError.response?.status} - ${axiosError.message}`);
+    const axiosError = error as AxiosError;
+    console.error(
+      `[hijri] AlAdhan error: ${axiosError.response?.status ?? 'N/A'} — ${axiosError.message}`
+    );
 
-      // Stale-While-Revalidate pattern (Serves dead cache if API goes down!)
-      if (myCache.has(cacheKey)) {
-        console.log("API down. Serving stale cache fallback.");
-        return myCache.get(cacheKey);
-      }
-
-      throw new Error("External Calendar API is currently unreachable");
+    // 5. Stale-while-revalidate fallback
+    const stale = myCache.get<HijriDay[]>(cacheKey);
+    if (stale) {
+      console.warn('[hijri] Serving stale in-memory cache');
+      return stale;
     }
 
-    console.error("[Hijri Service] Internal Error:", error);
-    throw new Error("Failed to process calendar data");
+    throw new Error('UPSTREAM_UNAVAILABLE');
   }
-
 };

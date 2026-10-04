@@ -9,28 +9,35 @@ import redisClient from './config/redis.js';
 
 import hijriRoutes from './routes/hijri.routes.js';
 import ilmRoutes from './routes/ilm.routes.js';
+import authRoutes from './routes/auth.routes.js';
+import { errorHandler } from './middleware/errorHandler.js';
+import scholarRoutes from './routes/scholar.routes.js';
+import khatamRoutes from './routes/khatam.routes.js';
 
 dotenv.config();
 
 const app: Application = express();
 
+app.set('etag', false);
+
 // Middleware
 app.use(helmet());
 app.use(cors({
   origin: [
-    'http://localhost:3000',       // dev
-    'http://localhost:8081',       // RN Metro
-    'https://hamdooapp.com',       // prod website
-    'https://admin.hamdooapp.com', // prod admin
+    'http://localhost:3000',
+    'http://localhost:8081',
+    'https://hamdooapp.com',
+    'https://admin.hamdooapp.com',
   ],
   credentials: true,
 }));
 app.use(morgan('dev'));
 app.use(express.json({ limit: '1mb' }));
 
+// Global rate limiter — 60/min per IP on all /api/*
 const limiter = rateLimit({
-  windowMs: 60 * 1000,        // 1 minute
-  max: 60,                    // 60 requests per minute per IP
+  windowMs: 60 * 1000,
+  max: 60,
   standardHeaders: true,
   legacyHeaders: false,
   store: new RedisStore({
@@ -40,12 +47,21 @@ const limiter = rateLimit({
   message: { error: 'Too many requests, please try again later.' },
 });
 
-app.use('/api', limiter);
+// Explicit no-store on /api/* so clients never heuristic-cache either.
+// Belt-and-braces alongside the disabled ETag.
+app.use('/api', (_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
 
+app.use('/api', limiter);
 
 // Routes
 app.use('/api/calendar', hijriRoutes);
 app.use('/api/ilm', ilmRoutes);
+app.use('/api/auth', authRoutes);
+app.use('/api/scholars', scholarRoutes);
+app.use('/api/khatam', khatamRoutes);
 
 // Health check
 app.get('/health', (req, res) => {
@@ -53,9 +69,6 @@ app.get('/health', (req, res) => {
 });
 
 // Global error handler
-app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error('Unhandled error:', err);
-  res.status(500).json({ error: 'Internal server error' });
-});
+app.use(errorHandler);
 
 export default app;
