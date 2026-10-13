@@ -80,7 +80,7 @@ const main = async (): Promise<void> => {
   console.log('\n── 2. startKhatam — happy path ──');
   {
     const userId = await makeUser('start-ok');
-    const k = await startKhatam({ userId, targetJuz: 30, targetDays: 30 });
+    const k = await startKhatam({ userId, targetDays: 30 });
     expectTruthy('returns id', k.id);
     expectEq('targetJuz stored', k.targetJuz, 30);
     expectEq('targetDays stored', k.targetDays, 30);
@@ -90,36 +90,41 @@ const main = async (): Promise<void> => {
     expectTruthy('startedAt set', k.startedAt);
   }
   {
-    const userId = await makeUser('start-60-90');
-    const k = await startKhatam({ userId, targetJuz: 60, targetDays: 90 });
-    expectEq('60 juz target stored', k.targetJuz, 60);
-    expectEq('90 days target stored', k.targetDays, 90);
+    const userId = await makeUser('start-custom-days');
+    const k = await startKhatam({ userId, targetDays: 45 });
+    expectEq('targetJuz always 30', k.targetJuz, 30);
+    expectEq('custom targetDays stored', k.targetDays, 45);
   }
   {
-    const userId = await makeUser('start-90-60');
-    const k = await startKhatam({ userId, targetJuz: 90, targetDays: 60 });
-    expectEq('90/60 combination accepted', k.targetJuz, 90);
-    expectEq('targetDays 60', k.targetDays, 60);
+    const userId = await makeUser('start-long-days');
+    const k = await startKhatam({ userId, targetDays: 365 });
+    expectEq('1-year target stored', k.targetDays, 365);
   }
 
   // ─── 3. startKhatam — validation ───────────────────────────
   console.log('\n── 3. startKhatam — validation ──');
   {
-    const userId = await makeUser('start-bad-juz');
-    await expectErr('targetJuz 15 → INVALID_TARGET_JUZ',
-      () => startKhatam({ userId, targetJuz: 15, targetDays: 30 }),
-      'INVALID_TARGET_JUZ');
+    const userId = await makeUser('start-days-0');
+    await expectErr('targetDays 0 → INVALID_TARGET_DAYS',
+      () => startKhatam({ userId, targetDays: 0 }),
+      'INVALID_TARGET_DAYS');
   }
   {
-    const userId = await makeUser('start-bad-juz-0');
-    await expectErr('targetJuz 0 → INVALID_TARGET_JUZ',
-      () => startKhatam({ userId, targetJuz: 0, targetDays: 30 }),
-      'INVALID_TARGET_JUZ');
+    const userId = await makeUser('start-days-neg');
+    await expectErr('targetDays -5 → INVALID_TARGET_DAYS',
+      () => startKhatam({ userId, targetDays: -5 }),
+      'INVALID_TARGET_DAYS');
   }
   {
-    const userId = await makeUser('start-bad-days');
-    await expectErr('targetDays 45 → INVALID_TARGET_DAYS',
-      () => startKhatam({ userId, targetJuz: 30, targetDays: 45 }),
+    const userId = await makeUser('start-days-too-many');
+    await expectErr('targetDays 3651 → INVALID_TARGET_DAYS',
+      () => startKhatam({ userId, targetDays: 3651 }),
+      'INVALID_TARGET_DAYS');
+  }
+  {
+    const userId = await makeUser('start-days-float');
+    await expectErr('targetDays 30.5 → INVALID_TARGET_DAYS',
+      () => startKhatam({ userId, targetDays: 30.5 }),
       'INVALID_TARGET_DAYS');
   }
 
@@ -127,25 +132,24 @@ const main = async (): Promise<void> => {
   console.log('\n── 4. startKhatam — one active ──');
   {
     const userId = await makeUser('double-start');
-    await startKhatam({ userId, targetJuz: 30, targetDays: 30 });
+    await startKhatam({ userId, targetDays: 30 });
     await expectErr('second start while active → KHATAM_ALREADY_ACTIVE',
-      () => startKhatam({ userId, targetJuz: 60, targetDays: 60 }),
+      () => startKhatam({ userId, targetDays: 60 }),
       'KHATAM_ALREADY_ACTIVE');
   }
   {
-    // After completion, user can start a new one
     const userId = await makeUser('start-after-complete');
-    await startKhatam({ userId, targetJuz: 30, targetDays: 30 });
+    await startKhatam({ userId, targetDays: 30 });
     await completeKhatam(userId);
-    const second = await startKhatam({ userId, targetJuz: 60, targetDays: 60 });
-    expectEq('new khatam after complete', second.targetJuz, 60);
+    const second = await startKhatam({ userId, targetDays: 90 });
+    expectEq('new khatam after complete', second.targetDays, 90);
   }
 
   // ─── 5. updateKhatamProgress — happy ───────────────────────
   console.log('\n── 5. updateKhatamProgress — happy ──');
   {
     const userId = await makeUser('progress');
-    await startKhatam({ userId, targetJuz: 30, targetDays: 30 });
+    await startKhatam({ userId, targetDays: 30 });
     const p1 = await updateKhatamProgress({ userId, completedJuz: 3 });
     expectEq('completedJuz updated', p1.completedJuz, 3);
     expectEq('currentJuz untouched', p1.currentJuz, 1);
@@ -157,7 +161,7 @@ const main = async (): Promise<void> => {
   }
   {
     const userId = await makeUser('progress-multi');
-    await startKhatam({ userId, targetJuz: 30, targetDays: 30 });
+    await startKhatam({ userId, targetDays: 30 });
     const k = await updateKhatamProgress({ userId, completedJuz: 5, currentJuz: 6, lastPage: 20 });
     expectEq('completedJuz', k.completedJuz, 5);
     expectEq('currentJuz', k.currentJuz, 6);
@@ -168,7 +172,7 @@ const main = async (): Promise<void> => {
   console.log('\n── 6. updateKhatamProgress — bounds ──');
   {
     const userId = await makeUser('bounds');
-    await startKhatam({ userId, targetJuz: 30, targetDays: 30 });
+    await startKhatam({ userId, targetDays: 30 });
     await expectErr('completedJuz -1 → error',
       () => updateKhatamProgress({ userId, completedJuz: -1 }), 'INVALID_PROGRESS');
     await expectErr('completedJuz 31 (over target) → error',
@@ -187,7 +191,7 @@ const main = async (): Promise<void> => {
   {
     // Boundary: 1 and 604 are valid; 30 is the max currentJuz
     const userId = await makeUser('bounds-edge');
-    await startKhatam({ userId, targetJuz: 90, targetDays: 90 });
+    await startKhatam({ userId, targetDays: 90 });
     const atMin = await updateKhatamProgress({ userId, lastPage: 1 });
     expectEq('lastPage 1 accepted', atMin.lastPage, 1);
     const atMax = await updateKhatamProgress({ userId, lastPage: 604 });
@@ -195,15 +199,7 @@ const main = async (): Promise<void> => {
     const juzMax = await updateKhatamProgress({ userId, currentJuz: 30 });
     expectEq('currentJuz 30 accepted', juzMax.currentJuz, 30);
   }
-  {
-    // completedJuz for 90-target can go up to 90
-    const userId = await makeUser('bounds-90');
-    await startKhatam({ userId, targetJuz: 90, targetDays: 90 });
-    const k = await updateKhatamProgress({ userId, completedJuz: 45 });
-    expectEq('completedJuz 45 valid for 90 target', k.completedJuz, 45);
-    await expectErr('completedJuz 91 → error',
-      () => updateKhatamProgress({ userId, completedJuz: 91 }), 'INVALID_PROGRESS');
-  }
+
 
   // ─── 7. updateKhatamProgress — no active ───────────────────
   console.log('\n── 7. updateKhatamProgress — no active ──');
@@ -218,7 +214,7 @@ const main = async (): Promise<void> => {
   console.log('\n── 8. completeKhatam ──');
   {
     const userId = await makeUser('complete');
-    await startKhatam({ userId, targetJuz: 30, targetDays: 30 });
+    await startKhatam({ userId, targetDays: 30 });
     const k = await completeKhatam(userId);
     expectTruthy('completedAt set', k.completedAt);
     expectEq('completedAt is ISO string', typeof k.completedAt, 'string');
@@ -227,7 +223,7 @@ const main = async (): Promise<void> => {
   }
   {
     const userId = await makeUser('complete-idem');
-    await startKhatam({ userId, targetJuz: 30, targetDays: 30 });
+    await startKhatam({ userId, targetDays: 30 });
     const first = await completeKhatam(userId);
     const second = await completeKhatam(userId);
     expectEq('second complete returns same khatam', second.id, first.id);
@@ -244,7 +240,7 @@ const main = async (): Promise<void> => {
   {
     const userA = await makeUser('iso-a');
     const userB = await makeUser('iso-b');
-    await startKhatam({ userId: userA, targetJuz: 30, targetDays: 30 });
+    await startKhatam({ userId: userA, targetDays: 30 });
     const bActive = await getActiveKhatam(userB);
     expectEq('user B sees no khatam', bActive, null);
     await expectErr('user B cannot patch user A\'s progress',
@@ -256,9 +252,10 @@ const main = async (): Promise<void> => {
   console.log('\n── 10. Full lifecycle ──');
   {
     const userId = await makeUser('lifecycle');
-    const started = await startKhatam({ userId, targetJuz: 30, targetDays: 30 });
+    const started = await startKhatam({ userId, targetDays: 30 });
     expectEq('start: completedAt null', started.completedAt, null);
     expectEq('start: lastPage null', started.lastPage, null);
+    expectEq('start: targetJuz 30', started.targetJuz, 30);
 
     await updateKhatamProgress({ userId, completedJuz: 10, currentJuz: 11, lastPage: 200 });
     await updateKhatamProgress({ userId, completedJuz: 20 });
@@ -272,8 +269,9 @@ const main = async (): Promise<void> => {
     const noActive = await getActiveKhatam(userId);
     expectEq('no active after complete', noActive, null);
 
-    const next = await startKhatam({ userId, targetJuz: 90, targetDays: 90 });
-    expectEq('new cycle target', next.targetJuz, 90);
+    const next = await startKhatam({ userId, targetDays: 365 });
+    expectEq('new cycle targetJuz still 30', next.targetJuz, 30);
+    expectEq('new cycle targetDays 365', next.targetDays, 365);
     expectEq('new cycle fresh progress', next.completedJuz, 0);
     expectEq('new cycle fresh page', next.lastPage, null);
   }

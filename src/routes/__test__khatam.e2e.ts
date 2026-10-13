@@ -78,10 +78,10 @@ const main = async (): Promise<void> => {
     const res = await request(app)
       .post('/api/khatam/start')
       .set('Authorization', `Bearer ${user.accessToken}`)
-      .send({ targetJuz: 30, targetDays: 30 });
+      .send({ targetDays: 45 });
     expectEq('201 created', res.status, 201);
-    expectEq('targetJuz 30', res.body.data?.targetJuz, 30);
-    expectEq('targetDays 30', res.body.data?.targetDays, 30);
+    expectEq('targetJuz always 30', res.body.data?.targetJuz, 30);
+    expectEq('custom targetDays stored', res.body.data?.targetDays, 45);
     expectEq('completedJuz 0', res.body.data?.completedJuz, 0);
     expectEq('currentJuz 1', res.body.data?.currentJuz, 1);
     expectEq('lastPage null', res.body.data?.lastPage, null);
@@ -94,8 +94,8 @@ const main = async (): Promise<void> => {
     const res = await request(app)
       .post('/api/khatam/start')
       .set('Authorization', `Bearer ${user.accessToken}`)
-      .send({ targetJuz: 45, targetDays: 30 });
-    expectEq('invalid targetJuz → 400', res.status, 400);
+      .send({ targetDays: 0 });
+    expectEq('targetDays 0 → 400', res.status, 400);
     expectEq('VALIDATION_ERROR', res.body.code, 'VALIDATION_ERROR');
   }
   {
@@ -103,13 +103,13 @@ const main = async (): Promise<void> => {
       .post('/api/khatam/start')
       .set('Authorization', `Bearer ${user.accessToken}`)
       .send({});
-    expectEq('missing fields → 400', res.status, 400);
+    expectEq('missing targetDays → 400', res.status, 400);
   }
   {
     const res = await request(app)
       .post('/api/khatam/start')
       .set('Authorization', `Bearer ${user.accessToken}`)
-      .send({ targetJuz: 30, targetDays: 30 });
+      .send({ targetDays: 30 });
     expectEq('second start while active → 409', res.status, 409);
     expectEq('KHATAM_ALREADY_ACTIVE code', res.body.code, 'KHATAM_ALREADY_ACTIVE');
   }
@@ -127,21 +127,23 @@ const main = async (): Promise<void> => {
     expectEq('lastPage 50', res.body.data?.lastPage, 50);
   }
   {
+    // Since targetJuz is always 30, the validator bounds completedJuz
+    // at 30. Anything above is caught before reaching the service.
     const res = await request(app)
       .patch('/api/khatam/progress')
       .set('Authorization', `Bearer ${user.accessToken}`)
       .send({ completedJuz: 31 });
-    expectEq('completedJuz over target → 400', res.status, 400);
-    expectEq('INVALID_PROGRESS (service layer)', res.body.code, 'INVALID_PROGRESS');
+    expectEq('completedJuz 31 → 400', res.status, 400);
+    expectEq('VALIDATION_ERROR (validator)', res.body.code, 'VALIDATION_ERROR');
   }
   {
-    // 91 is above Zod's absolute max (90) — caught at the validator layer.
+    // Well above any bound — still validator.
     const res = await request(app)
       .patch('/api/khatam/progress')
       .set('Authorization', `Bearer ${user.accessToken}`)
       .send({ completedJuz: 91 });
     expectEq('completedJuz 91 → 400', res.status, 400);
-    expectEq('VALIDATION_ERROR (validator layer)', res.body.code, 'VALIDATION_ERROR');
+    expectEq('VALIDATION_ERROR (validator)', res.body.code, 'VALIDATION_ERROR');
   }
   {
     const res = await request(app)
@@ -201,9 +203,10 @@ const main = async (): Promise<void> => {
     const res = await request(app)
       .post('/api/khatam/start')
       .set('Authorization', `Bearer ${user.accessToken}`)
-      .send({ targetJuz: 60, targetDays: 60 });
+      .send({ targetDays: 180 });
     expectEq('can start new after complete → 201', res.status, 201);
-    expectEq('new targetJuz 60', res.body.data?.targetJuz, 60);
+    expectEq('targetJuz still 30', res.body.data?.targetJuz, 30);
+    expectEq('custom targetDays 180', res.body.data?.targetDays, 180);
     expectEq('fresh completedJuz 0', res.body.data?.completedJuz, 0);
   }
 
@@ -215,7 +218,7 @@ const main = async (): Promise<void> => {
     await request(app)
       .post('/api/khatam/start')
       .set('Authorization', `Bearer ${uA.accessToken}`)
-      .send({ targetJuz: 30, targetDays: 30 });
+      .send({ targetDays: 30 });
     const bActive = await request(app)
       .get('/api/khatam/active')
       .set('Authorization', `Bearer ${uB.accessToken}`);

@@ -24,8 +24,7 @@ interface ErrorMapping {
 const ERROR_MAP: Record<KhatamError['code'], ErrorMapping> = {
   KHATAM_ALREADY_ACTIVE: { status: 409, code: 'KHATAM_ALREADY_ACTIVE', message: 'You already have an active khatam' },
   KHATAM_NOT_FOUND:      { status: 404, code: 'KHATAM_NOT_FOUND',      message: 'No active khatam' },
-  INVALID_TARGET_JUZ:    { status: 400, code: 'INVALID_TARGET_JUZ',    message: 'targetJuz must be 30, 60, or 90' },
-  INVALID_TARGET_DAYS:   { status: 400, code: 'INVALID_TARGET_DAYS',   message: 'targetDays must be 30, 60, or 90' },
+  INVALID_TARGET_DAYS:   { status: 400, code: 'INVALID_TARGET_DAYS',   message: 'Invalid target days' },
   INVALID_PROGRESS:      { status: 400, code: 'INVALID_PROGRESS',      message: 'Invalid progress value' },
   DB_ERROR:              { status: 500, code: 'INTERNAL_ERROR',        message: 'Internal server error' },
 };
@@ -76,7 +75,6 @@ export const startKhatamHandler = async (
     const body = req.body as StartKhatamBody;
     const result = await startKhatam({
       userId,
-      targetJuz: body.targetJuz,
       targetDays: body.targetDays,
     });
     res.status(201).json({ data: result });

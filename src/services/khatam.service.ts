@@ -8,7 +8,6 @@ export class KhatamError extends Error {
   public readonly code:
     | 'KHATAM_ALREADY_ACTIVE'
     | 'KHATAM_NOT_FOUND'
-    | 'INVALID_TARGET_JUZ'
     | 'INVALID_TARGET_DAYS'
     | 'INVALID_PROGRESS'
     | 'DB_ERROR';
@@ -24,16 +23,18 @@ export class KhatamError extends Error {
 // Constants
 // ─────────────────────────────────────────────
 
-/** Only 1, 2, or 3 Qur'ans. 30 juz per Qur'an. */
-const VALID_TARGETS = new Set([30, 60, 90]);
+/** Every khatam is exactly one Qur'an. Multiple Qur'ans means
+ *  multiple khatams, tracked sequentially. */
+const TARGET_JUZ = 30;
 
-/** Qur'an always has 30 juz. currentJuz is position within the CURRENT
- *  cycle (1-30), not the cumulative index. For a 60-juz khatam, being on
- *  "juz 15 of the 2nd khatam" is currentJuz=15. */
+/** One Qur'an has 30 juz. Used for currentJuz bound. */
 const MAX_JUZ = 30;
 
-/** Standard Madani Mushaf has 604 pages. */
+/** Madani Mushaf has 604 pages. */
 const MAX_PAGE = 604;
+
+const MIN_TARGET_DAYS = 1;
+const MAX_TARGET_DAYS = 3650;
 
 // ─────────────────────────────────────────────
 // API shape
@@ -96,21 +97,18 @@ export const getActiveKhatam = async (userId: string): Promise<ApiKhatam | null>
 
 export interface StartKhatamInput {
   userId: string;
-  targetJuz: number;
   targetDays: number;
 }
 
 export const startKhatam = async (input: StartKhatamInput): Promise<ApiKhatam> => {
-  if (!VALID_TARGETS.has(input.targetJuz)) {
-    throw new KhatamError(
-      'INVALID_TARGET_JUZ',
-      'targetJuz must be one of 30, 60, 90'
-    );
-  }
-  if (!VALID_TARGETS.has(input.targetDays)) {
+  if (
+    !Number.isInteger(input.targetDays) ||
+    input.targetDays < MIN_TARGET_DAYS ||
+    input.targetDays > MAX_TARGET_DAYS
+  ) {
     throw new KhatamError(
       'INVALID_TARGET_DAYS',
-      'targetDays must be one of 30, 60, 90'
+      `targetDays must be between ${MIN_TARGET_DAYS} and ${MAX_TARGET_DAYS}`
     );
   }
 
@@ -129,7 +127,7 @@ export const startKhatam = async (input: StartKhatamInput): Promise<ApiKhatam> =
     const created = await prisma.khatam.create({
       data: {
         userId: input.userId,
-        targetJuz: input.targetJuz,
+        targetJuz: TARGET_JUZ,
         targetDays: input.targetDays,
       },
     });
@@ -154,12 +152,10 @@ export interface UpdateKhatamProgressInput {
 }
 
 /**
- * Patch any subset of progress fields on the active khatam.
- *
  * Bounds:
- *   - completedJuz ∈ [0, targetJuz]  (cumulative across all cycles)
- *   - currentJuz   ∈ [1, 30]         (position within the current cycle)
- *   - lastPage     ∈ [1, 604]        (Madani Mushaf page number)
+ *   - completedJuz ∈ [0, 30]  (one Qur'an)
+ *   - currentJuz   ∈ [1, 30]
+ *   - lastPage     ∈ [1, 604]
  */
 export const updateKhatamProgress = async (
   input: UpdateKhatamProgressInput
@@ -177,11 +173,11 @@ export const updateKhatamProgress = async (
     if (
       !Number.isInteger(input.completedJuz) ||
       input.completedJuz < 0 ||
-      input.completedJuz > active.targetJuz
+      input.completedJuz > TARGET_JUZ
     ) {
       throw new KhatamError(
         'INVALID_PROGRESS',
-        `completedJuz must be between 0 and ${active.targetJuz}`
+        `completedJuz must be between 0 and ${TARGET_JUZ}`
       );
     }
     data['completedJuz'] = input.completedJuz;
@@ -230,10 +226,6 @@ export const updateKhatamProgress = async (
 // completeKhatam
 // ─────────────────────────────────────────────
 
-/**
- * Mark the active khatam as completed.
- * Idempotent — repeated calls return the same completed row.
- */
 export const completeKhatam = async (userId: string): Promise<ApiKhatam> => {
   const active = await prisma.khatam.findFirst({
     where: { userId, completedAt: null },
