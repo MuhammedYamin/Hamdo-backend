@@ -62,6 +62,18 @@ model User {
   following        Follow[] @relation("UserFollowing")
   followers        Follow[] @relation("UserFollowers")
 
+  // Ask Moulana
+  publicQuestionsAsked     PublicQuestion[] @relation("QuestionAsker")
+  publicQuestionsClaimed   PublicQuestion[] @relation("QuestionClaimer")
+  publicAnswersGiven       PublicAnswer[]   @relation("AnswerScholar")
+  privateThreadsAsAsker    PrivateThread[]  @relation("ThreadAsker")
+  privateThreadsAsScholar  PrivateThread[]  @relation("ThreadScholar")
+  privateMessagesSent      PrivateMessage[]
+  notifications            Notification[]
+  pushTokens               PushToken[]
+  reportsMade              Report[]         @relation("ReportReporter")
+  reportsReviewed          Report[]         @relation("ReportReviewer")
+
   @@index([email])
   @@index([googleId])
   @@index([appleId])
@@ -218,4 +230,260 @@ model Follow {
   @@unique([followerId, followingId])
   @@index([followingId])
   @@map("follows")
+}
+
+// ─────────────────────────────────────────────
+// ASK MOULANA — public Q&A
+//
+// Asker identity is stored via askerId but NEVER exposed in any API
+// response. Responses carry askerAlias ("Talib #4821") only. Only the
+// backend (and future admin tooling) can correlate alias → real user.
+// ─────────────────────────────────────────────
+
+model PublicQuestion {
+  id              String   @id @default(cuid())
+
+  askerId         String
+  asker           User     @relation("QuestionAsker", fields: [askerId], references: [id], onDelete: Cascade)
+  askerAlias      String   @unique @db.VarChar(20)
+
+  title           String   @db.VarChar(200)
+  body            String   @db.Text
+
+  status          PublicQuestionStatus @default(OPEN)
+
+  // Claim mechanism: a scholar "claims" the question before writing the
+  // answer, so two scholars cannot both commit to the same question.
+  // Claim auto-expires after 15 minutes (enforced by service logic).
+  claimedById       String?
+  claimedBy         User?    @relation("QuestionClaimer", fields: [claimedById], references: [id], onDelete: SetNull)
+  claimedAt         DateTime?
+  claimedExpiresAt  DateTime?
+
+  answer          PublicAnswer?
+
+  answeredAt      DateTime?
+  closedAt        DateTime?
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@index([askerId])
+  @@index([claimedById, claimedExpiresAt])
+  @@fulltext([title, body])
+  @@map("public_questions")
+}
+
+model PublicAnswer {
+  id              String   @id @default(cuid())
+
+  // Unique — exactly one answer per question. Enforced at DB level.
+  questionId      String   @unique
+  question        PublicQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  scholarId       String
+  scholar         User     @relation("AnswerScholar", fields: [scholarId], references: [id], onDelete: Cascade)
+
+  body            String   @db.Text
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([scholarId])
+  @@fulltext([body])
+  @@map("public_answers")
+}
+
+// ─────────────────────────────────────────────
+// ASK MOULANA — private threads
+//
+// Threads are async — REST writes, FCM push wakes the other side.
+// No WebSockets. Timer starts when scholar first replies.
+// ─────────────────────────────────────────────
+
+model PrivateThread {
+  id              String   @id @default(cuid())
+
+  askerId         String
+  asker           User     @relation("ThreadAsker", fields: [askerId], references: [id], onDelete: Cascade)
+  askerAlias      String   @unique @db.VarChar(20)
+
+  scholarId       String
+  scholar         User     @relation("ThreadScholar", fields: [scholarId], references: [id], onDelete: Cascade)
+
+  status          PrivateThreadStatus @default(OPEN)
+
+  // Timer: null until scholar replies. After first reply, expires
+  // 48h later (extendable once to 72h). Enforced by service logic.
+  scholarFirstRepliedAt DateTime?
+  timerExpiresAt        DateTime?
+  extensionUsed         Boolean  @default(false)
+
+  declineReason   PrivateDeclineReason?
+  declinedAt      DateTime?
+
+  lastActivityAt  DateTime @default(now())
+
+  messages        PrivateMessage[]
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([askerId, status])
+  @@index([scholarId, status])
+  @@index([timerExpiresAt])
+  @@map("private_threads")
+}
+
+model PrivateMessage {
+  id              String   @id @default(cuid())
+
+  threadId        String
+  thread          PrivateThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  // senderId stored for abuse traceability. NEVER returned in any API
+  // response. Frontend receives senderRole only.
+  senderId        String
+  sender          User     @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  senderRole      SenderRole
+  body            String   @db.Text
+
+  createdAt       DateTime @default(now())
+
+  @@index([threadId, createdAt])
+  @@map("private_messages")
+}
+
+// ─────────────────────────────────────────────
+// NOTIFICATIONS — in-app center + push transport
+// ─────────────────────────────────────────────
+
+model Notification {
+  id              String   @id @default(cuid())
+
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  type            NotificationType
+
+  relatedId       String
+  relatedType     String   @db.VarChar(30)
+
+  title           String   @db.VarChar(100)
+  body            String   @db.VarChar(200)
+
+  readAt          DateTime?
+
+  createdAt       DateTime @default(now())
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model PushToken {
+  id              String   @id @default(cuid())
+
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  token           String   @unique @db.VarChar(200)
+  platform        PushPlatform
+
+  createdAt       DateTime @default(now())
+  lastUsedAt      DateTime @default(now())
+
+  @@index([userId])
+  @@map("push_tokens")
+}
+
+// ─────────────────────────────────────────────
+// REPORTS — abuse/moderation queue
+// ─────────────────────────────────────────────
+
+model Report {
+  id              String   @id @default(cuid())
+
+  reportedById    String
+  reportedBy      User     @relation("ReportReporter", fields: [reportedById], references: [id], onDelete: Cascade)
+
+  targetType      ReportTargetType
+  targetId        String
+
+  reason          ReportReason
+  notes           String?  @db.Text
+
+  status          ReportStatus @default(PENDING)
+
+  reviewedById    String?
+  reviewedBy      User?    @relation("ReportReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  createdAt       DateTime @default(now())
+  resolvedAt      DateTime?
+
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+  @@map("reports")
+}
+
+enum PublicQuestionStatus {
+  OPEN
+  CLAIMED
+  ANSWERED
+  CLOSED
+}
+
+enum PrivateThreadStatus {
+  OPEN
+  ACTIVE
+  EXPIRED
+  CLOSED
+  DECLINED
+}
+
+enum PrivateDeclineReason {
+  BUSY
+  OUT_OF_SCOPE
+  UNABLE_TO_HELP
+  OTHER
+}
+
+enum SenderRole {
+  ASKER
+  SCHOLAR
+}
+
+enum NotificationType {
+  PUBLIC_QUESTION_ANSWERED
+  PUBLIC_QUESTION_CLAIMED
+  PRIVATE_QUESTION_RECEIVED
+  PRIVATE_MESSAGE_RECEIVED
+}
+
+enum PushPlatform {
+  IOS
+  ANDROID
+}
+
+enum ReportTargetType {
+  PUBLIC_QUESTION
+  PUBLIC_ANSWER
+  PRIVATE_MESSAGE
+}
+
+enum ReportReason {
+  SPAM
+  ABUSE
+  OFF_TOPIC
+  PII
+  OTHER
+}
+
+enum ReportStatus {
+  PENDING
+  REVIEWED
+  RESOLVED
+  DISMISSED
 }
