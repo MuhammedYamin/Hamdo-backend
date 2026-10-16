@@ -33,9 +33,12 @@ export {
 
 export {
   claimPublicQuestion,
+  heartbeatClaim,
   submitPublicAnswer,
   listScholarQueue,
   type ClaimPublicQuestionInput,
+  type HeartbeatClaimInput,
+  type HeartbeatClaimResult,
   type SubmitPublicAnswerInput,
   type ListScholarQueueInput,
 } from './answers.service.js';

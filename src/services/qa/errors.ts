@@ -48,7 +48,5 @@ export const ALIAS_MAX_ATTEMPTS = 6;
 // BODY_MAX_LENGTH = 15000 is 60 KB at worst-case 4 bytes/char — well
 // within MariaDB's TEXT column cap (65,535 bytes). Generous enough for
 // the longest real fiqh question, tight enough to reject abuse.
-export const TITLE_MIN_LENGTH = 1;
-export const TITLE_MAX_LENGTH = 200;
 export const BODY_MIN_LENGTH = 1;
 export const BODY_MAX_LENGTH = 15000;

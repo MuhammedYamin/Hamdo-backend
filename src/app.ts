@@ -13,6 +13,7 @@ import authRoutes from './routes/auth.routes.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import scholarRoutes from './routes/scholar.routes.js';
 import khatamRoutes from './routes/khatam.routes.js';
+import qaRoutes from './routes/qa.routes.js';
 
 dotenv.config();
 
@@ -62,6 +63,7 @@ app.use('/api/ilm', ilmRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/scholars', scholarRoutes);
 app.use('/api/khatam', khatamRoutes);
+app.use('/api/qa', qaRoutes);
 
 // Health check
 app.get('/health', (req, res) => {

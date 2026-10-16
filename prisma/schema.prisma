@@ -247,7 +247,6 @@ model PublicQuestion {
   asker           User     @relation("QuestionAsker", fields: [askerId], references: [id], onDelete: Cascade)
   askerAlias      String   @unique @db.VarChar(20)
 
-  title           String   @db.VarChar(200)
   body            String   @db.Text
 
   status          PublicQuestionStatus @default(OPEN)
@@ -271,7 +270,7 @@ model PublicQuestion {
   @@index([status, createdAt])
   @@index([askerId])
   @@index([claimedById, claimedExpiresAt])
-  @@fulltext([title, body])
+  @@fulltext([body])
   @@map("public_questions")
 }
 

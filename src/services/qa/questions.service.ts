@@ -9,7 +9,6 @@ import {
 } from './errors.js';
 import {
   buildAlias,
-  validateTitle,
   validateBody,
   normalizePage,
   normalizeLimit,
@@ -27,15 +26,13 @@ import {
 
 export interface CreatePublicQuestionInput {
   askerId: string;
-  title: string;
   body: string;
 }
 
 export const createPublicQuestion = async (
   input: CreatePublicQuestionInput
 ): Promise<PublicQuestionSummary> => {
-  const title = validateTitle(input.title);
-  const body = validateBody(input.body);
+  const body = validateBody(input.body, 'Question');
 
   const since = new Date(Date.now() - RATE_WINDOW_MS);
   const recentCount = await prisma.publicQuestion.count({
@@ -55,7 +52,6 @@ export const createPublicQuestion = async (
         data: {
           askerId: input.askerId,
           askerAlias: alias,
-          title,
           body,
           status: 'OPEN',
         },
@@ -64,11 +60,8 @@ export const createPublicQuestion = async (
       return toQuestionSummary(row as QuestionRow, input.askerId);
     } catch (err) {
       const code = (err as { code?: string }).code;
-      if (code === 'P2002') continue; // alias collision — retry
+      if (code === 'P2002') continue;
       if (code === 'P2003') {
-        // FK violation — the askerId doesn't exist. Should never happen
-        // for authenticated callers, but a stale token or a bug could
-        // produce it. Clean error beats a raw driver message.
         throw new QaError('INVALID_INPUT', 'Referenced user does not exist');
       }
       throw err;
@@ -209,7 +202,6 @@ export const listMyPublicQuestions = async (
     items: rows.map((r) => ({
       id: r.id,
       askerAlias: r.askerAlias,
-      title: r.title,
       body: r.body,
       status: r.status as MyQuestionItem['status'],
       createdAt: r.createdAt.toISOString(),

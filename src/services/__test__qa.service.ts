@@ -3,6 +3,7 @@ import { prisma } from '../lib/prisma.js';
 import {
   createPublicQuestion,
   claimPublicQuestion,
+  heartbeatClaim,
   submitPublicAnswer,
   closePublicQuestion,
   deletePublicQuestion,
@@ -140,7 +141,7 @@ const main = async (): Promise<void> => {
     const asker = await makeUser('create');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Is it permissible to pray while seated?',
+
       body: 'I have a knee injury and cannot stand for long. What is the ruling?',
     });
     expectTruthy('returns id', q.id);
@@ -161,7 +162,7 @@ const main = async (): Promise<void> => {
     for (let i = 0; i < 5; i++) {
       const q = await createPublicQuestion({
         askerId: askers[i] as string,
-        title: `Uniqueness question ${i + 1} here`,
+
         body: `Body of uniqueness question ${i + 1}.`,
       });
       aliases.push(q.askerAlias);
@@ -177,7 +178,7 @@ const main = async (): Promise<void> => {
     for (let i = 0; i < 5; i++) {
       await createPublicQuestion({
         askerId: asker,
-        title: `Question number ${i + 1} here`,
+
         body: `Body for question number ${i + 1}.`,
       });
     }
@@ -185,7 +186,7 @@ const main = async (): Promise<void> => {
       '6th question in 24h → RATE_LIMITED',
       () => createPublicQuestion({
         askerId: asker,
-        title: 'Sixth question attempt',
+
         body: 'Body of the sixth attempt.',
       }),
       'RATE_LIMITED'
@@ -200,7 +201,7 @@ const main = async (): Promise<void> => {
     const scholar = await makeScholar('claim-scholar');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Question to be claimed',
+
       body: 'Body of claimable question.',
     });
     claimQId = q.id;
@@ -213,7 +214,7 @@ const main = async (): Promise<void> => {
     const s2 = await makeScholar('claim-race-s2');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Race condition question',
+
       body: 'Body of race condition.',
     });
     await claimPublicQuestion({ questionId: q.id, scholarId: s1 });
@@ -229,7 +230,7 @@ const main = async (): Promise<void> => {
     const s2 = await makeScholar('stale-s2');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Stale claim question',
+
       body: 'Body of stale claim.',
     });
     await claimPublicQuestion({ questionId: q.id, scholarId: s1 });
@@ -257,7 +258,7 @@ const main = async (): Promise<void> => {
     const scholar = await makeScholar('queue-expired-scholar');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Queue expired question',
+
       body: 'Body of expired queue question.',
     });
     await claimPublicQuestion({ questionId: q.id, scholarId: scholar });
@@ -272,6 +273,93 @@ const main = async (): Promise<void> => {
     expectEq('expired claim shows claimedByMe false', expiredItem?.claimedByMe, false);
   }
 
+  // ─── 3c. heartbeatClaim ─────────────────────────────────────
+  console.log('\n── 3c. heartbeatClaim ──');
+  {
+    const asker = await makeUser('hb-asker');
+    const scholar = await makeScholar('hb-scholar');
+    const q = await createPublicQuestion({
+      askerId: asker,
+      body: 'Heartbeat test question body.',
+    });
+    await claimPublicQuestion({ questionId: q.id, scholarId: scholar });
+
+    const before = await prisma.publicQuestion.findUnique({
+      where: { id: q.id },
+      select: { claimedExpiresAt: true },
+    });
+
+    // Small delay so the new expiry is measurably different.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const result = await heartbeatClaim({ questionId: q.id, scholarId: scholar });
+
+    expectTruthy('heartbeat returns expiresAt', result.expiresAt);
+
+    const after = await prisma.publicQuestion.findUnique({
+      where: { id: q.id },
+      select: { claimedExpiresAt: true },
+    });
+    expectTruthy(
+      'expiresAt advanced forward',
+      (after?.claimedExpiresAt?.getTime() ?? 0) > (before?.claimedExpiresAt?.getTime() ?? 0)
+    );
+  }
+  {
+    // Heartbeat from a scholar who never claimed → NOT_CLAIMED_BY_YOU
+    const asker = await makeUser('hb-noclaim-asker');
+    const scholar = await makeScholar('hb-noclaim-scholar');
+    const q = await createPublicQuestion({
+      askerId: asker,
+      body: 'Heartbeat without claim body.',
+    });
+    await expectErr(
+      'heartbeat without claim → QUESTION_NOT_CLAIMED_BY_YOU',
+      () => heartbeatClaim({ questionId: q.id, scholarId: scholar }),
+      'QUESTION_NOT_CLAIMED_BY_YOU'
+    );
+  }
+  {
+    // Heartbeat from a different scholar → NOT_CLAIMED_BY_YOU
+    const asker = await makeUser('hb-other-asker');
+    const s1 = await makeScholar('hb-other-s1');
+    const s2 = await makeScholar('hb-other-s2');
+    const q = await createPublicQuestion({
+      askerId: asker,
+      body: 'Heartbeat wrong scholar body.',
+    });
+    await claimPublicQuestion({ questionId: q.id, scholarId: s1 });
+    await expectErr(
+      'other scholar heartbeat → QUESTION_NOT_CLAIMED_BY_YOU',
+      () => heartbeatClaim({ questionId: q.id, scholarId: s2 }),
+      'QUESTION_NOT_CLAIMED_BY_YOU'
+    );
+  }
+  {
+    // Heartbeat on an answered question → ALREADY_ANSWERED
+    const asker = await makeUser('hb-answered-asker');
+    const scholar = await makeScholar('hb-answered-scholar');
+    const q = await createPublicQuestion({
+      askerId: asker,
+      body: 'Heartbeat after answered body.',
+    });
+    await claimPublicQuestion({ questionId: q.id, scholarId: scholar });
+    await submitPublicAnswer({ questionId: q.id, scholarId: scholar, body: 'The answer.' });
+    await expectErr(
+      'heartbeat on answered → ALREADY_ANSWERED',
+      () => heartbeatClaim({ questionId: q.id, scholarId: scholar }),
+      'ALREADY_ANSWERED'
+    );
+  }
+  {
+    // Heartbeat on non-existent → QUESTION_NOT_FOUND
+    const scholar = await makeScholar('hb-missing-scholar');
+    await expectErr(
+      'heartbeat on missing → QUESTION_NOT_FOUND',
+      () => heartbeatClaim({ questionId: 'doesnotexist-xyz', scholarId: scholar }),
+      'QUESTION_NOT_FOUND'
+    );
+  }
+
   // ─── 4. submitPublicAnswer ──────────────────────────────────
   console.log('\n── 4. submitPublicAnswer ──');
   {
@@ -279,7 +367,6 @@ const main = async (): Promise<void> => {
     const scholar = await makeScholar('answer-scholar');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Question for answer',
       body: 'Body for answer test.',
     });
     await claimPublicQuestion({ questionId: q.id, scholarId: scholar });
@@ -295,25 +382,30 @@ const main = async (): Promise<void> => {
     expectEq('no askerId leak', 'askerId' in answered, false);
   }
   {
+    // Soft claim: submitting without a prior claim is ALLOWED.
+    // The claim is advisory, not a lock. First-submit-wins applies.
     const asker = await makeUser('answer-noclaim-asker');
     const scholar = await makeScholar('answer-noclaim-scholar');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'No claim question',
       body: 'Body for no claim.',
     });
-    await expectErr(
-      'answer without claim → QUESTION_NOT_CLAIMED_BY_YOU',
-      () => submitPublicAnswer({ questionId: q.id, scholarId: scholar, body: 'Trying to answer without claim.' }),
-      'QUESTION_NOT_CLAIMED_BY_YOU'
+    await expectOk(
+      'submit without prior claim succeeds (soft-claim)',
+      () => submitPublicAnswer({
+        questionId: q.id,
+        scholarId: scholar,
+        body: 'Direct answer without ever claiming.',
+      })
     );
   }
   {
+    // Soft claim: an expired claim does NOT block submission.
+    // This is the whole point — no timer-based rejection of work.
     const asker = await makeUser('answer-expired-asker');
     const scholar = await makeScholar('answer-expired-scholar');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Expired claim answer',
       body: 'Body for expired claim answer.',
     });
     await claimPublicQuestion({ questionId: q.id, scholarId: scholar });
@@ -321,39 +413,43 @@ const main = async (): Promise<void> => {
       where: { id: q.id },
       data: { claimedExpiresAt: new Date(Date.now() - 1000) },
     });
-    await expectErr(
-      'expired claim → CLAIM_EXPIRED',
-      () => submitPublicAnswer({ questionId: q.id, scholarId: scholar, body: 'Late answer attempt.' }),
-      'CLAIM_EXPIRED'
+    await expectOk(
+      'expired claim can still submit (soft-claim)',
+      () => submitPublicAnswer({
+        questionId: q.id,
+        scholarId: scholar,
+        body: 'Late answer attempt after claim expired.',
+      })
     );
   }
   {
+    // Soft claim: another scholar CAN submit while question is claimed
+    // by someone else. First-submit-wins. The unique constraint on
+    // public_answers.questionId is the atomic arbiter.
     const asker = await makeUser('answer-wrong-asker');
     const s1 = await makeScholar('answer-wrong-s1');
     const s2 = await makeScholar('answer-wrong-s2');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Wrong scholar answer',
       body: 'Body for wrong scholar.',
     });
     await claimPublicQuestion({ questionId: q.id, scholarId: s1 });
-    await expectErr(
-      'wrong scholar → QUESTION_NOT_CLAIMED_BY_YOU',
-      () => submitPublicAnswer({ questionId: q.id, scholarId: s2, body: 'Wrong scholar trying to answer.' }),
-      'QUESTION_NOT_CLAIMED_BY_YOU'
+    await expectOk(
+      'other scholar can submit during claim window (soft-claim)',
+      () => submitPublicAnswer({
+        questionId: q.id,
+        scholarId: s2,
+        body: 'Second scholar submitting while first holds claim.',
+      })
     );
   }
   {
     const scholar = await makeScholar('self-answer-scholar');
     const q = await createPublicQuestion({
       askerId: scholar,
-      title: 'Scholar own question',
       body: 'Body of scholar own question.',
     });
-    // Bypass the service guard — directly set the claim. This simulates
-    // a scenario where the claim was acquired through some other path
-    // (admin tool, DB migration) so we can verify submitPublicAnswer
-    // still refuses to let the asker answer their own question.
+    // Bypass claim guard via direct DB write to test the answer-layer defense.
     await prisma.publicQuestion.update({
       where: { id: q.id },
       data: {
@@ -370,14 +466,14 @@ const main = async (): Promise<void> => {
     );
   }
   {
+    // Second submit on an answered question → ALREADY_ANSWERED via
+    // the status check (or via P2002 if it races).
     const asker = await makeUser('answer-twice-asker');
     const scholar = await makeScholar('answer-twice-scholar');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Answer twice question',
       body: 'Body for answer twice.',
     });
-    await claimPublicQuestion({ questionId: q.id, scholarId: scholar });
     await submitPublicAnswer({ questionId: q.id, scholarId: scholar, body: 'First answer.' });
     await expectErr(
       'second answer attempt → ALREADY_ANSWERED',
@@ -385,6 +481,24 @@ const main = async (): Promise<void> => {
       'ALREADY_ANSWERED'
     );
   }
+  {
+    // Concurrent submits from two scholars — exactly one wins via
+    // the UNIQUE(questionId) constraint.
+    const asker = await makeUser('answer-race-asker');
+    const s1 = await makeScholar('answer-race-s1');
+    const s2 = await makeScholar('answer-race-s2');
+    const q = await createPublicQuestion({
+      askerId: asker,
+      body: 'Body for concurrent submit race.',
+    });
+    const results = await Promise.allSettled([
+      submitPublicAnswer({ questionId: q.id, scholarId: s1, body: 'From scholar one.' }),
+      submitPublicAnswer({ questionId: q.id, scholarId: s2, body: 'From scholar two.' }),
+    ]);
+    const fulfilled = results.filter((r) => r.status === 'fulfilled').length;
+    expectEq('exactly one concurrent submit succeeds', fulfilled, 1);
+  }
+
 
   // ─── 5. closePublicQuestion ─────────────────────────────────
   console.log('\n── 5. closePublicQuestion ──');
@@ -392,7 +506,7 @@ const main = async (): Promise<void> => {
     const asker = await makeUser('close');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Question to be closed',
+
       body: 'Body of closable question.',
     });
     await expectOk('asker closes own question', () => closePublicQuestion({ questionId: q.id, userId: asker }));
@@ -401,7 +515,7 @@ const main = async (): Promise<void> => {
     const other = await makeUser('close-other');
     const q2 = await createPublicQuestion({
       askerId: asker,
-      title: 'Another question here',
+
       body: 'Another body here.',
     });
     await expectErr(
@@ -415,7 +529,7 @@ const main = async (): Promise<void> => {
     const scholar = await makeScholar('close-answered-scholar');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Answered then close',
+
       body: 'Body for close-answered.',
     });
     await claimPublicQuestion({ questionId: q.id, scholarId: scholar });
@@ -432,7 +546,7 @@ const main = async (): Promise<void> => {
     const asker = await makeUser('delete-open');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Question to be deleted',
+
       body: 'Body of deletable question.',
     });
     await expectOk('delete unanswered question', () => deletePublicQuestion({ questionId: q.id, userId: asker }));
@@ -444,7 +558,7 @@ const main = async (): Promise<void> => {
     const scholar = await makeScholar('delete-answered-scholar');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Answered delete attempt',
+
       body: 'Body of answered delete attempt.',
     });
     await claimPublicQuestion({ questionId: q.id, scholarId: scholar });
@@ -460,7 +574,7 @@ const main = async (): Promise<void> => {
     const other = await makeUser('delete-notown-other');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Not own question',
+
       body: 'Body not own.',
     });
     await expectErr(
@@ -477,7 +591,7 @@ const main = async (): Promise<void> => {
     const scholar = await makeScholar('getbyid-scholar');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Get by id test',
+
       body: 'Body for get by id.',
     });
     await claimPublicQuestion({ questionId: q.id, scholarId: scholar });
@@ -496,7 +610,7 @@ const main = async (): Promise<void> => {
     const stranger = await makeUser('getbyid-open-stranger');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Open question visible',
+
       body: 'Body for open question.',
     });
 
@@ -531,7 +645,7 @@ const main = async (): Promise<void> => {
     const scholar = await makeScholar('search-scholar');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Can I combine prayers while travelling by flight',
+
       body: 'I travel frequently on business and would like to know the ruling on combining prayers.',
     });
     await claimPublicQuestion({ questionId: q.id, scholarId: scholar });
@@ -568,6 +682,33 @@ const main = async (): Promise<void> => {
     expectEq('1-char query → empty', short.items.length, 0);
   }
 
+  // ─── 9b. Search includes answer content ────────────────────
+  console.log('\n── 9b. Search includes answer body ──');
+  {
+    const asker = await makeUser('search-answer-only-asker');
+    const scholar = await makeScholar('search-answer-only-scholar');
+    const uniqueWord = `xyzquranic${Date.now()}`;
+    const q = await createPublicQuestion({
+      askerId: asker,
+
+      body: 'This question does not mention the special term.',
+    });
+    await claimPublicQuestion({ questionId: q.id, scholarId: scholar });
+    await submitPublicAnswer({
+      questionId: q.id,
+      scholarId: scholar,
+      body: `The answer mentions ${uniqueWord} which is only in the body of the answer.`,
+    });
+
+    const hit = await searchPublicQuestions({
+      q: uniqueWord,
+      page: 1,
+      limit: 20,
+      viewerUserId: null,
+    });
+    expectTruthy('search finds question by answer-body term', hit.items.some((i) => i.id === q.id));
+  }
+
   // ─── 10. listMyPublicQuestions ──────────────────────────────
   console.log('\n── 10. listMyPublicQuestions ──');
   {
@@ -575,12 +716,12 @@ const main = async (): Promise<void> => {
     const scholar = await makeScholar('myquestions-scholar');
     const q1 = await createPublicQuestion({
       askerId: asker,
-      title: 'My first question here',
+
       body: 'Body of my first question.',
     });
     await createPublicQuestion({
       askerId: asker,
-      title: 'My second question here',
+
       body: 'Body of my second question.',
     });
     await claimPublicQuestion({ questionId: q1.id, scholarId: scholar });
@@ -600,12 +741,12 @@ const main = async (): Promise<void> => {
     const scholar = await makeScholar('queue-scholar');
     const q1 = await createPublicQuestion({
       askerId: asker,
-      title: 'Queue question one here',
+
       body: 'Body of queue question one.',
     });
     await createPublicQuestion({
       askerId: asker,
-      title: 'Queue question two here',
+
       body: 'Body of queue question two.',
     });
 
@@ -621,11 +762,11 @@ const main = async (): Promise<void> => {
     const scholar = await makeScholar('queue-self-asker');
     await createPublicQuestion({
       askerId: scholar,
-      title: 'Scholar own queue question',
+
       body: 'Body of own queue question.',
     });
     const queue = await listScholarQueue({ scholarId: scholar, page: 1, limit: 50 });
-    const own = queue.items.find((i) => i.title === 'Scholar own queue question');
+    const own = queue.items.find((i) => i.body === 'Scholar own queue question');
     expectEq('own question not in queue', own, undefined);
   }
 
@@ -636,7 +777,7 @@ const main = async (): Promise<void> => {
     const reporter = await makeUser('report-reporter');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Question to be reported',
+
       body: 'Body of reportable question.',
     });
 
@@ -667,7 +808,7 @@ const main = async (): Promise<void> => {
     const asker = await makeUser('report-self-asker');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Own report question',
+
       body: 'Body of own report question.',
     });
     await expectErr(
@@ -694,42 +835,28 @@ const main = async (): Promise<void> => {
   // ─── 14. Input validation ───────────────────────────────────
   console.log('\n── 14. Input validation ──');
   {
-    const asker = await makeUser('validate-title');
-    await expectErr('empty title → INVALID_INPUT',
-      () => createPublicQuestion({ askerId: asker, title: '', body: 'Valid body here.' }),
-      'INVALID_INPUT');
-    await expectErr('whitespace-only title → INVALID_INPUT',
-      () => createPublicQuestion({ askerId: asker, title: '     ', body: 'Valid body here.' }),
-      'INVALID_INPUT');
-    await expectErr('201-char title → INVALID_INPUT',
-      () => createPublicQuestion({ askerId: asker, title: 'a'.repeat(201), body: 'Valid body here.' }),
-      'INVALID_INPUT');
-    await expectOk('200-char title accepted',
-      () => createPublicQuestion({ askerId: asker, title: 'a'.repeat(200), body: 'Valid body here.' }));
-  }
-  {
     const asker = await makeUser('validate-body');
     await expectErr('empty body → INVALID_INPUT',
-      () => createPublicQuestion({ askerId: asker, title: 'A valid title here', body: '' }),
+      () => createPublicQuestion({ askerId: asker, body: '' }),
+      'INVALID_INPUT');
+    await expectErr('whitespace-only body → INVALID_INPUT',
+      () => createPublicQuestion({ askerId: asker, body: '     ' }),
       'INVALID_INPUT');
     await expectErr('15001-char body → INVALID_INPUT',
-      () => createPublicQuestion({ askerId: asker, title: 'A valid title here', body: 'b'.repeat(15001) }),
+      () => createPublicQuestion({ askerId: asker, body: 'b'.repeat(15001) }),
       'INVALID_INPUT');
+    await expectOk('15000-char body accepted',
+      () => createPublicQuestion({ askerId: asker, body: 'b'.repeat(15000) }));
     await expectErr('null byte in body → INVALID_INPUT',
-      () => createPublicQuestion({ askerId: asker, title: 'A valid title here', body: 'a\u0000b' }),
-      'INVALID_INPUT');
-    await expectErr('null byte in title → INVALID_INPUT',
-      () => createPublicQuestion({ askerId: asker, title: 'a\u0000b', body: 'Valid body here.' }),
+      () => createPublicQuestion({ askerId: asker, body: 'a\u0000b' }),
       'INVALID_INPUT');
   }
   {
-    // Unicode + long-form content accepted
     const asker = await makeUser('validate-unicode');
-    await expectOk('Arabic + emoji title accepted',
+    await expectOk('Arabic + emoji body accepted',
       () => createPublicQuestion({
         askerId: asker,
-        title: 'ما حكم صلاة المسافر؟ 🕌',
-        body: 'هذا سؤال طويل نسبياً يشرح الحالة بالتفصيل.',
+        body: 'ما حكم صلاة المسافر؟ 🕌 هذا سؤال طويل نسبياً يشرح الحالة بالتفصيل.',
       }));
   }
   {
@@ -737,7 +864,6 @@ const main = async (): Promise<void> => {
     const scholar = await makeScholar('validate-answer-scholar');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Answer validation question',
       body: 'Body of answer validation.',
     });
     await claimPublicQuestion({ questionId: q.id, scholarId: scholar });
@@ -755,7 +881,7 @@ const main = async (): Promise<void> => {
     const scholar = await makeScholar('selfclaim');
     const q = await createPublicQuestion({
       askerId: scholar,
-      title: 'Scholar asking own question',
+
       body: 'Body of scholar own question.',
     });
     await expectErr('scholar cannot claim own question → CANNOT_CLAIM_OWN_QUESTION',
@@ -772,7 +898,7 @@ const main = async (): Promise<void> => {
     const s2 = await makeScholar('concur-claim-s2');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Concurrent claim question',
+
       body: 'Body of concurrent claim.',
     });
     const results = await Promise.allSettled([
@@ -788,7 +914,7 @@ const main = async (): Promise<void> => {
     const scholar = await makeScholar('concur-answer-scholar');
     const q = await createPublicQuestion({
       askerId: asker,
-      title: 'Concurrent answer question',
+
       body: 'Body of concurrent answer.',
     });
     await claimPublicQuestion({ questionId: q.id, scholarId: scholar });

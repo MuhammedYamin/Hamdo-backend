@@ -17,15 +17,14 @@ import {
 } from './shared.js';
 
 // ─────────────────────────────────────────────
-// claimPublicQuestion
+// claimPublicQuestion (soft-claim)
 //
-// Atomically claim an OPEN question, or a CLAIMED one whose window
-// expired. Self-claim is rejected atomically via `askerId: { not: ... }`
-// inside the WHERE — no separate read-check-then-write.
+// Advisory only. Scholar taps "Answer" → they're marked as the active
+// claimant for 15 min. Their composer heartbeats to renew. If heartbeats
+// stop, the claim lapses and other scholars see the question again. The
+// original claimant can STILL submit — the claim is not a lock.
 //
-// On count === 0 we run a diagnostic query to produce a specific error
-// so the UI can show "you can't claim your own question" vs "already
-// claimed" vs "not found".
+// Self-claim rejected atomically via askerId: { not: ... } in the WHERE.
 // ─────────────────────────────────────────────
 
 export interface ClaimPublicQuestionInput {
@@ -46,6 +45,7 @@ export const claimPublicQuestion = async (
       OR: [
         { status: 'OPEN' },
         { status: 'CLAIMED', claimedExpiresAt: { lt: now } },
+        { status: 'CLAIMED', claimedById: input.scholarId },
       ],
     },
     data: {
@@ -59,7 +59,7 @@ export const claimPublicQuestion = async (
   if (result.count === 0) {
     const q = await prisma.publicQuestion.findUnique({
       where: { id: input.questionId },
-      select: { askerId: true, status: true },
+      select: { askerId: true, status: true, claimedById: true, claimedExpiresAt: true },
     });
     if (!q) throw new QaError('QUESTION_NOT_FOUND', 'Question not found');
     if (q.askerId === input.scholarId) {
@@ -68,7 +68,14 @@ export const claimPublicQuestion = async (
         'You cannot claim your own question'
       );
     }
-    throw new QaError('QUESTION_NOT_OPEN', 'Question is not available to claim');
+    if (q.status === 'ANSWERED') {
+      throw new QaError('ALREADY_ANSWERED', 'This question already has an answer');
+    }
+    if (q.status === 'CLOSED') {
+      throw new QaError('QUESTION_NOT_OPEN', 'Question is closed');
+    }
+    // Someone else holds the claim
+    throw new QaError('QUESTION_NOT_OPEN', 'Question is currently claimed by another scholar');
   }
 
   const row = await prisma.publicQuestion.findUnique({
@@ -81,10 +88,75 @@ export const claimPublicQuestion = async (
 };
 
 // ─────────────────────────────────────────────
-// submitPublicAnswer
+// heartbeatClaim
 //
-// Transactional: verify claim validity + create answer + flip question
-// to ANSWERED. Two scholars cannot both answer the same question.
+// Scholar's composer calls this every ~5 min while open. Renews the
+// claim window. Fails if the scholar no longer holds the claim (either
+// because they never claimed, or the claim lapsed and someone else took
+// it, or it's already answered/closed).
+//
+// Failing heartbeat does NOT block submission — the composer still lets
+// the scholar submit, and first-submit-wins applies.
+// ─────────────────────────────────────────────
+
+export interface HeartbeatClaimInput {
+  questionId: string;
+  scholarId: string;
+}
+
+export interface HeartbeatClaimResult {
+  expiresAt: string;
+}
+
+export const heartbeatClaim = async (
+  input: HeartbeatClaimInput
+): Promise<HeartbeatClaimResult> => {
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + CLAIM_TTL_MS);
+
+  const result = await prisma.publicQuestion.updateMany({
+    where: {
+      id: input.questionId,
+      claimedById: input.scholarId,
+      status: 'CLAIMED',
+    },
+    data: { claimedExpiresAt: expiresAt },
+  });
+
+  if (result.count === 0) {
+    const q = await prisma.publicQuestion.findUnique({
+      where: { id: input.questionId },
+      select: { status: true, claimedById: true },
+    });
+    if (!q) throw new QaError('QUESTION_NOT_FOUND', 'Question not found');
+    if (q.status === 'ANSWERED') {
+      throw new QaError('ALREADY_ANSWERED', 'This question has already been answered');
+    }
+    if (q.status === 'CLOSED') {
+      throw new QaError('QUESTION_NOT_OPEN', 'Question is closed');
+    }
+    throw new QaError(
+      'QUESTION_NOT_CLAIMED_BY_YOU',
+      'You no longer hold the claim on this question'
+    );
+  }
+
+  return { expiresAt: expiresAt.toISOString() };
+};
+
+// ─────────────────────────────────────────────
+// submitPublicAnswer (soft-claim, first-submit-wins)
+//
+// No timer gate. No claim-owner gate. The UNIQUE constraint on
+// public_answers.questionId is the atomic arbiter: whichever INSERT
+// commits first becomes THE answer. A concurrent loser gets P2002
+// which maps to ALREADY_ANSWERED.
+//
+// This means:
+//   - Slow scholars don't lose work
+//   - Offline-then-returning scholars don't lose work
+//   - Two scholars submitting simultaneously → exactly one wins
+//   - No artificial time pressure
 // ─────────────────────────────────────────────
 
 export interface SubmitPublicAnswerInput {
@@ -101,6 +173,7 @@ export const submitPublicAnswer = async (
   return prisma.$transaction(async (tx) => {
     const question = await tx.publicQuestion.findUnique({
       where: { id: input.questionId },
+      select: { id: true, askerId: true, status: true },
     });
 
     if (!question) throw new QaError('QUESTION_NOT_FOUND', 'Question not found');
@@ -114,23 +187,26 @@ export const submitPublicAnswer = async (
     if (question.status === 'ANSWERED') {
       throw new QaError('ALREADY_ANSWERED', 'This question already has an answer');
     }
-    if (question.status !== 'CLAIMED' || question.claimedById !== input.scholarId) {
-      throw new QaError(
-        'QUESTION_NOT_CLAIMED_BY_YOU',
-        'You must claim this question before answering'
-      );
-    }
-    if (!question.claimedExpiresAt || question.claimedExpiresAt.getTime() <= Date.now()) {
-      throw new QaError('CLAIM_EXPIRED', 'Your claim on this question has expired');
+    if (question.status === 'CLOSED') {
+      throw new QaError('QUESTION_NOT_OPEN', 'Question is closed');
     }
 
-    await tx.publicAnswer.create({
-      data: {
-        questionId: input.questionId,
-        scholarId: input.scholarId,
-        body,
-      },
-    });
+    try {
+      await tx.publicAnswer.create({
+        data: {
+          questionId: input.questionId,
+          scholarId: input.scholarId,
+          body,
+        },
+      });
+    } catch (err) {
+      // Unique constraint on questionId — another scholar's INSERT
+      // committed first. This is the atomic arbiter.
+      if ((err as { code?: string }).code === 'P2002') {
+        throw new QaError('ALREADY_ANSWERED', 'Another scholar already answered this question');
+      }
+      throw err;
+    }
 
     const updated = await tx.publicQuestion.update({
       where: { id: input.questionId },
@@ -187,7 +263,6 @@ export const listScholarQueue = async (
     items: rows.map((r) => ({
       id: r.id,
       askerAlias: r.askerAlias,
-      title: r.title,
       body: r.body,
       createdAt: r.createdAt.toISOString(),
       claimedByMe:

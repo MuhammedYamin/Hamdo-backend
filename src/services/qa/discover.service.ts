@@ -15,6 +15,10 @@ import {
   type QuestionRow,
 } from './shared.js';
 
+// ─────────────────────────────────────────────
+// listPublicFeed
+// ─────────────────────────────────────────────
+
 export interface ListPublicFeedInput {
   page: number;
   limit: number;
@@ -53,6 +57,14 @@ export const listPublicFeed = async (
   };
 };
 
+// ─────────────────────────────────────────────
+// searchPublicQuestions
+//
+// Searches question body AND answer body. A user searching a topic
+// should find the question even if the term only appears in the answer.
+// Relevance = higher of the two MATCH scores.
+// ─────────────────────────────────────────────
+
 export interface SearchPublicQuestionsInput {
   q: string;
   page: number;
@@ -82,23 +94,37 @@ export const searchPublicQuestions = async (
   const page = normalizePage(input.page);
   const offset = (page - 1) * limit;
 
-  const matchingIds = await prisma.$queryRaw<Array<{ id: string }>>`
-    SELECT id FROM public_questions
-    WHERE status = 'ANSWERED'
-      AND MATCH(title, body) AGAINST (${booleanQuery} IN BOOLEAN MODE)
-    ORDER BY MATCH(title, body) AGAINST (${booleanQuery} IN BOOLEAN MODE) DESC,
-             id DESC
+  const matchingRows = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT pq.id
+    FROM public_questions pq
+    LEFT JOIN public_answers pa ON pa.questionId = pq.id
+    WHERE pq.status = 'ANSWERED'
+      AND (
+        MATCH(pq.body) AGAINST (${booleanQuery} IN BOOLEAN MODE)
+        OR MATCH(pa.body) AGAINST (${booleanQuery} IN BOOLEAN MODE)
+      )
+    ORDER BY GREATEST(
+        MATCH(pq.body) AGAINST (${booleanQuery} IN BOOLEAN MODE),
+        COALESCE(MATCH(pa.body) AGAINST (${booleanQuery} IN BOOLEAN MODE), 0)
+      ) DESC,
+      pq.answeredAt DESC,
+      pq.id DESC
     LIMIT ${limit} OFFSET ${offset}
   `;
 
   const countResult = await prisma.$queryRaw<Array<{ total: bigint }>>`
-    SELECT COUNT(*) as total FROM public_questions
-    WHERE status = 'ANSWERED'
-      AND MATCH(title, body) AGAINST (${booleanQuery} IN BOOLEAN MODE)
+    SELECT COUNT(DISTINCT pq.id) AS total
+    FROM public_questions pq
+    LEFT JOIN public_answers pa ON pa.questionId = pq.id
+    WHERE pq.status = 'ANSWERED'
+      AND (
+        MATCH(pq.body) AGAINST (${booleanQuery} IN BOOLEAN MODE)
+        OR MATCH(pa.body) AGAINST (${booleanQuery} IN BOOLEAN MODE)
+      )
   `;
 
   const total = Number(countResult[0]?.total ?? 0);
-  const ids = matchingIds.map((r) => r.id);
+  const ids = matchingRows.map((r) => r.id);
 
   if (ids.length === 0) {
     return {
